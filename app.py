@@ -299,8 +299,33 @@ def fmt(v, nd=4, unit=""):
     return f"{v:.{nd}f}{unit}"
 
 
-def show_plot(fig, key, config=None):
-    st.plotly_chart(fig, width="stretch", theme=None, key=key, config=config or viz.PLOTLY_CONFIG)
+def show_plot(fig, key, config=None, on_click=None):
+    """Render a Plotly figure. ``on_click``: callback for a point click (selection_mode='points')."""
+    if on_click is None:
+        st.plotly_chart(fig, width="stretch", theme=None, key=key, config=config or viz.PLOTLY_CONFIG)
+        return
+    # a click selects a point; keep every visible trace at full opacity (no dimming of unselected points)
+    for tr in fig.data:
+        if tr.type == "scatter" and tr.name != viz.CLICK_LAYER:
+            tr.update(selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1)))
+    if fig.layout.dragmode is None:
+        fig.update_layout(dragmode="zoom")      # keep box-zoom as the drag action (Streamlit defaults to pan)
+    st.plotly_chart(fig, width="stretch", theme=None, key=key, config=config or viz.PLOTLY_CONFIG,
+                    on_select=on_click, selection_mode="points")
+
+
+def clicked_x(chart_key):
+    """Retention time of the last clicked point of a chart (None if no click)."""
+    ev = st.session_state.get(chart_key)
+    try:
+        pts = ev["selection"]["points"]
+    except (KeyError, TypeError):
+        return None
+    for p in pts or []:
+        x = p.get("x")
+        if isinstance(x, (int, float)) and np.isfinite(x):
+            return float(x)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +557,17 @@ def set_manual(v):
     st.session_state.manual_td = _snap_td(v, RESULT)
 
 
+def place_dropline_from_click(chart_key):
+    """Chart click callback: switch to the manual dropline and put it at the clicked time."""
+    x = clicked_x(chart_key)
+    if x is None or RESULT is None:
+        return
+    st.session_state.main_method = M_MANUAL
+    st.session_state.manual_td = _snap_td(x, RESULT)
+    # the click belongs to the current chromatogram: do not reset it to the automatic position
+    st.session_state.manual_for = st.session_state.hist["key"]
+
+
 def delta_line(prev, cur, cur_skim=None):
     """One-line summary of what changed since the previous chromatogram."""
     def pct(r):
@@ -651,8 +687,9 @@ with TAB_EXPLORER:
             zoom=zoom, height=640,
             uirevision=zoom if keep else f"{zoom}-{hash(json.dumps(PARAMS.to_dict(), sort_keys=True))}")
         auto_ref = r_auto.integ.drop_time if (manual is not None and r_auto.integ.integrable) else None
-        show_plot(viz.chromatogram_figure(shown, opt, skim=skim, previous=PREV, auto_drop_time=auto_ref),
-                  "main_chart")
+        show_plot(viz.chromatogram_figure(shown, opt, skim=skim, previous=PREV, auto_drop_time=auto_ref,
+                                          clickable=True),
+                  "main_chart", on_click=lambda: place_dropline_from_click("main_chart"))
         ig = shown.integ
         if skim is not None:
             st.success(f"**{METHOD_LABELS[skim.method]}** — rider = peak {skim.rider} ({skim.side}); skim from "
@@ -667,7 +704,9 @@ with TAB_EXPLORER:
             st.warning(f"**Non-integrable.** {ig.explanation}")
         if PREV is not None and "Previous chromatogram" in layers:
             st.markdown(f"<span class='small-note'>{delta_line(PREV, r_auto)}</span>", unsafe_allow_html=True)
-        st.markdown("<span class='small-note'>Zoom: drag a box · pan: shift-drag or the pan tool · "
+        st.markdown("<span class='small-note'><b>Click anywhere on the chromatogram to place a manual "
+                    "dropline there</b> (the slider refines it) · "
+                    "zoom: drag a box · pan: shift-drag or the pan tool · "
                     "scroll to zoom · double-click to reset · click legend entries to toggle traces · "
                     "camera icon saves a PNG.</span>", unsafe_allow_html=True)
 
@@ -676,8 +715,10 @@ with TAB_EXPLORER:
             scan_df = dropline_position_scan(r_auto.chrom, r_auto.integ)
             show_plot(viz.dropline_position_figure(
                 scan_df, r_auto.integ.drop_time if r_auto.integ.integrable else None,
-                manual.integ.drop_time, r_auto.zero_bias_time), "dl_scan")
-            st.caption("Peak 1 bias for every possible dropline position between the integration limits (same "
+                manual.integ.drop_time, r_auto.zero_bias_time, clickable=True), "dl_scan",
+                on_click=lambda: place_dropline_from_click("dl_scan"))
+            st.caption("Click a point of the curve to move the dropline there. "
+                       "Peak 1 bias for every possible dropline position between the integration limits (same "
                        "baseline and limits). The zero-bias position needs the true profiles and cannot be found "
                        "from the signal; it shows how far the integrator's choice is from an unbiased split. "
                        "Double-click the chart to see the whole curve.")
@@ -766,8 +807,9 @@ with TAB_EXPLORER:
                 scan_df = dropline_position_scan(r_auto.chrom, r_auto.integ)
                 show_plot(viz.dropline_position_figure(
                     scan_df, r_auto.integ.drop_time if r_auto.integ.integrable else None, None,
-                    r_auto.zero_bias_time), "dl_scan_exp")
-                st.caption("Select *Manual dropline* above to move the boundary on the chromatogram.")
+                    r_auto.zero_bias_time, clickable=True), "dl_scan_exp",
+                    on_click=lambda: place_dropline_from_click("dl_scan_exp"))
+                st.caption("Click a point of the curve, or anywhere on the chromatogram, to place a manual dropline.")
 
         with st.expander("Derivative diagnostics (valley / shoulder detection)", expanded=False):
             ig = r_auto.integ

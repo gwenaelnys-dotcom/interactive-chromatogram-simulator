@@ -80,6 +80,11 @@ parameters change.
 * **Split method shown**: *Automatic dropline* (the integrator's decision), *Manual dropline*,
   *Tangent skim* or *Exponential skim*. The metrics, the fills on the chart and the exports
   follow the selected method.
+* **Click to place the dropline**: click anywhere on the chromatogram (or on a point of the
+  bias-vs-position curve) and a manual dropline is put at that retention time; the view switches
+  to *Manual dropline* if needed. Box-zoom by dragging still works. The click position is the
+  nearest sampled time; the slider refines it. Clicking twice on exactly the same sample
+  deselects it, so a second click is needed to place it there again.
 * **Manual dropline**: a slider moves the boundary between the integration limits (same
   baseline and limits as the automatic integration). Buttons reset it to the automatic
   position or snap it to the theoretical zero-bias point. The automatic dropline stays visible

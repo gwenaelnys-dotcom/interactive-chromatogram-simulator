@@ -140,6 +140,18 @@ def zoom_range(r, mode: str):
     return None, None
 
 
+CLICK_LAYER = "click layer"
+
+
+def add_click_layer(fig, x, y, **kw):
+    """Invisible markers along a curve. Streamlit reports clicks only on marker points; with an
+    'x' / 'x unified' hover mode a click anywhere in the plot selects the marker at that x."""
+    fig.add_trace(go.Scatter(x=x, y=y, mode="markers", name=CLICK_LAYER, showlegend=False, hoverinfo="none",
+                             marker=dict(size=6, opacity=0), selected=dict(marker=dict(opacity=0)),
+                             unselected=dict(marker=dict(opacity=0))), **kw)
+    return fig
+
+
 def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=True, compact=False):
     """Filled areas assigned to each peak (dropline or skim split) and the
     hatched gain/loss regions of a dropline split."""
@@ -212,7 +224,8 @@ def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=T
 
 
 def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional[str] = None,
-                        skim=None, previous=None, auto_drop_time: Optional[float] = None) -> go.Figure:
+                        skim=None, previous=None, auto_drop_time: Optional[float] = None,
+                        clickable: bool = False) -> go.Figure:
     """Main interactive chromatogram for one SimulationResult.
 
     skim: optional SkimResult - draw the skim split instead of the dropline;
@@ -316,6 +329,8 @@ def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional
                                  line=dict(color=C_REF, width=1.8, dash="dot"),
                                  hovertemplate="Zero-bias reference %{x:.4f} min<extra></extra>"))
 
+    if clickable:
+        add_click_layer(fig, t, sig)
     _layout(fig, opt.height, title, opt.hovermode)
     fig.update_xaxes(title_text="Retention time (min)")
     fig.update_yaxes(title_text="Signal (mAU)")
@@ -417,7 +432,7 @@ def method_panels_figure(r, skims: dict, height: int = 380) -> go.Figure:
 
 
 def dropline_position_figure(scan: pd.DataFrame, auto_time=None, manual_time=None, zero_time=None,
-                             height: int = 320) -> go.Figure:
+                             height: int = 320, clickable: bool = False) -> go.Figure:
     """Peak 1 bias as a function of where the dropline is placed (what-if)."""
     fig = go.Figure()
     fig.add_hline(y=0, line=dict(color="#bdbdbd", width=1))
@@ -437,7 +452,9 @@ def dropline_position_figure(scan: pd.DataFrame, auto_time=None, manual_time=Non
     mark(auto_time, "Automatic", C_DROP, "diamond")
     mark(manual_time, "Manual", C_MANUAL, "circle")
     mark(zero_time, "Zero bias", C_REF, "x")
-    _layout(fig, height, hovermode="closest")
+    if clickable:
+        add_click_layer(fig, scan["drop_time"], scan["bias1"])
+    _layout(fig, height, hovermode="x" if clickable else "closest")
     # default view: the neighbourhood of the marked positions (double-click shows the full curve)
     x = scan["drop_time"].to_numpy()
     b = scan["bias1"].to_numpy()
