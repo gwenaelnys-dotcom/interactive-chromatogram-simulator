@@ -1487,7 +1487,7 @@ def explorer_challenge(r_auto, head, revealed):
                    "The integrator's dropline is closer to the true split this time." if r_auto.integ.integrable
                    else "The integrator would not have reported a split at all (non-integrable).")
         st.caption("The hatched regions show the parts of each peak that your dropline gives to the other one. "
-                   "The green dashed line is your dropline, the grey one the integrator's.")
+                   "Magenta dash-dot line: your dropline; green dashed line: the integrator's.")
     with st.expander("💬 Explanation of your split", expanded=True):
         for line in explain_result(mine, None, r_auto.integ.drop_time if r_auto.integ.integrable else None):
             st.markdown(line)
