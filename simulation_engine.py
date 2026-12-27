@@ -36,7 +36,7 @@ import pandas as pd
 from chromatogram_engine import (ChromatogramParameters, Chromatogram, generate_chromatogram,
                                  generate_batch, separation_for_resolution, time_axis,
                                  measure_peak, actual_resolution, RT_MODE_TARGET, RT_MODE_FIXED,
-                                 SQRT_2LN2)
+                                 SQRT_2LN2, effective_fwhm)
 from integration_engine import (IntegrationSettings, IntegrationResult, integrate, integrate_batch,
                                 STATUS_LABELS, STATUS_NON_INTEGRABLE, STATUS_VALLEY,
                                 STATUS_SHOULDER, STATUS_MANUAL, REASON_TEXT, METHOD_DROPLINE,
@@ -47,7 +47,7 @@ from analysis_engine import (AreaBalance, compute_area_balance, batch_area_balan
                              results_table, manual_balance)
 
 DEFAULT_MC_SEED = 20261211
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 
 # ---------------------------------------------------------------------------
@@ -251,15 +251,142 @@ def width_sweep(base: ChromatogramParameters, settings: IntegrationSettings, sca
 
 
 # ---------------------------------------------------------------------------
+# Animation: one variable changes, everything else fixed
+# ---------------------------------------------------------------------------
+ANIM_VARIABLES = {
+    # key: (label, unit, default range relative to nothing -> absolute defaults set by the UI)
+    "width_scale": ("Both peak widths (scale factor)", "×"),
+    "fwhm1": ("Peak 1 FWHM", "min"),
+    "fwhm2": ("Peak 2 FWHM", "min"),
+    "symmetry2": ("Peak 2 symmetry As₂", ""),
+    "target_resolution": ("Target resolution Rs", ""),
+    "t2": ("Retention time t₂", "min"),
+    "p1_area_pct": ("Peak 1 theoretical area", "%"),
+}
+ANIM_FRAME_METHODS = (METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL)
+
+
+@dataclass
+class AnimationFrames:
+    variable: str
+    values: np.ndarray
+    results: list            # SimulationResult per frame
+    splits: list             # per frame: None (dropline) or SkimResult
+    method: str
+    table: pd.DataFrame
+    x_range: tuple
+    y_max: float
+    y_minor: float           # 1.6 x the largest smaller-peak apex (minor-peak detail view)
+
+    @property
+    def label(self) -> str:
+        return ANIM_VARIABLES[self.variable][0]
+
+    @property
+    def unit(self) -> str:
+        return ANIM_VARIABLES[self.variable][1]
+
+
+def animation_parameters(base: ChromatogramParameters, variable: str, value: float,
+                         rt_mode: Optional[str] = None, tailing_mode: Optional[str] = None
+                         ) -> ChromatogramParameters:
+    """Parameters of one animation frame.
+
+    ``rt_mode`` (width and symmetry variables): RT_MODE_FIXED keeps t2 at the base
+    value, RT_MODE_TARGET keeps the base resolution (t2 moves).  None keeps the
+    base mode.  ``tailing_mode`` overrides the base tailing convention."""
+    p = base.copy()
+    if tailing_mode is not None:
+        p.tailing_mode = tailing_mode
+    if rt_mode is not None and variable in ("width_scale", "fwhm1", "fwhm2", "symmetry2"):
+        if rt_mode == RT_MODE_FIXED:
+            p.rt_mode, p.t2 = RT_MODE_FIXED, base.effective_t2()
+        else:
+            p.rt_mode, p.target_resolution = RT_MODE_TARGET, base.nominal_resolution()
+    v = float(value)
+    if variable == "width_scale":
+        p.fwhm1, p.fwhm2 = base.fwhm1 * v, base.fwhm2 * v
+    elif variable == "fwhm1":
+        p.fwhm1 = v
+    elif variable == "fwhm2":
+        p.fwhm2 = v
+    elif variable == "symmetry2":
+        p.symmetry2 = v
+    elif variable == "target_resolution":
+        p.rt_mode, p.target_resolution = RT_MODE_TARGET, v
+    elif variable == "t2":
+        p.rt_mode, p.t2 = RT_MODE_FIXED, v
+    elif variable == "p1_area_pct":
+        p.p1_area_pct = v
+    else:
+        raise ValueError(f"Unknown animation variable '{variable}'")
+    return p
+
+
+def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings, variable: str, values,
+                     rt_mode: Optional[str] = None, tailing_mode: Optional[str] = None,
+                     method: str = METHOD_DROPLINE) -> AnimationFrames:
+    """Simulate and integrate every frame of an animation on one common time axis.
+
+    All frames share the time window and sampling interval (so the axes do not
+    jump), chosen to contain every frame's automatic window; the sampling
+    interval is reduced if needed to keep at least 25 points per FWHM."""
+    values = np.asarray(values, dtype=float)
+    plist = [animation_parameters(base, variable, v, rt_mode, tailing_mode) for v in values]
+    for v, p in zip(values, plist):
+        probs = p.validate()
+        if probs:
+            raise ValueError(f"{ANIM_VARIABLES[variable][0]} = {v:g}: " + " ".join(probs))
+    min_fw = min(min(p.fwhm1, p.fwhm2_actual) for p in plist)
+    dt = min(base.dt, min_fw / 25.0)
+    if base.auto_range:
+        wins = [p.window() for p in plist]
+        lo, hi = min(w[0] for w in wins), max(w[1] for w in wins)
+    else:
+        lo, hi = base.t_start, base.t_end
+    if (hi - lo) / dt > 400_000:
+        dt = (hi - lo) / 400_000
+    results, splits, rows = [], [], []
+    for v, p in zip(values, plist):
+        p = p.copy(auto_range=False, t_start=lo, t_end=hi, dt=dt)
+        r = simulate(p, settings)
+        split = None
+        pct1 = r.balance.int_pct1 if r.integ.integrable else np.nan
+        if method != METHOD_DROPLINE and r.integ.integrable:
+            split = skim_from_integration(r.chrom.t, r.integ, method)
+            pct1 = split.pct1
+        results.append(r)
+        splits.append(split)
+        rows.append({"value": v, "fwhm1": p.fwhm1, "fwhm2_entered": p.fwhm2, "fwhm2_actual": p.fwhm2_actual,
+                     "symmetry2": p.symmetry2, "t2": p.effective_t2(), "nominal_rs": p.nominal_resolution(),
+                     "actual_rs": r.actual_rs, "integration_type": r.integ.status_label,
+                     "drop_time": r.integ.drop_time if r.integ.integrable else np.nan,
+                     "theo_pct1": r.balance.theo_pct1, "int_pct1": pct1,
+                     "bias1": r.balance.theo_pct1 - pct1 if np.isfinite(pct1) else np.nan})
+    tab = pd.DataFrame(rows)
+    # display window: the peak cluster of every frame
+    fws = [max(r.params.fwhm1, r.params.fwhm2_actual) for r in results]
+    x0 = min(min(r.params.t1, r.params.effective_t2()) - 3.5 * f for r, f in zip(results, fws))
+    x1 = max(max(r.params.t1, r.params.effective_t2()) + 5.0 * f for r, f in zip(results, fws))
+    x0, x1 = max(x0, lo), min(x1, hi)
+    off = base.baseline_offset
+    y_max = max(float(np.max(r.chrom.signal)) for r in results) - off
+    y_minor = 1.6 * max(min(r.chrom.peak1.height, r.chrom.peak2.height) for r in results)
+    return AnimationFrames(variable, values, results, splits, method, tab, (x0, x1), y_max, y_minor)
+
+
+# ---------------------------------------------------------------------------
 # Method development: Rs x area x symmetry scans (minimum Rs, design space)
 # ---------------------------------------------------------------------------
 SCAN_METHODS = (METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL)
 
 
-def scan_grid_axis(base: ChromatogramParameters, rs_max: float, margin_fwhm: float = 10.0):
+def scan_grid_axis(base: ChromatogramParameters, rs_max: float, margin_fwhm: float = 10.0,
+                   sym_max: float = 1.0):
     """Common time axis for a scan (sampling interval of the explorer)."""
-    fw = max(base.fwhm1, base.fwhm2)
-    dmax = float(separation_for_resolution(rs_max, base.fwhm1, base.fwhm2))
+    f2 = max(base.fwhm2, base.fwhm2_actual, float(effective_fwhm(base.fwhm2, sym_max, base.tailing_mode)))
+    fw = max(base.fwhm1, f2)
+    dmax = float(separation_for_resolution(rs_max, base.fwhm1, f2))
     return time_axis(base.t1 - margin_fwhm * fw, base.t1 + dmax + margin_fwhm * fw, base.dt)
 
 
@@ -274,16 +401,17 @@ def scan(base: ChromatogramParameters, settings: IntegrationSettings, rs_values,
     rs_values = np.asarray(rs_values, dtype=float)
     combos = np.array(list(product(np.asarray(areas, float), np.asarray(syms, float), rs_values)))
     area, sym, rs = combos[:, 0], combos[:, 1], combos[:, 2]
-    t = scan_grid_axis(base, float(rs_values.max()))
+    t = scan_grid_axis(base, float(rs_values.max()), sym_max=float(np.max(syms)))
     dt = float(t[1] - t[0])
     T1 = base.total_area * area / 100.0
     T2 = base.total_area - T1
-    t2 = base.t1 + separation_for_resolution(rs, base.fwhm1, base.fwhm2)
+    f2 = effective_fwhm(base.fwhm2, sym, base.tailing_mode)      # actual FWHM of peak 2 per row
+    t2 = base.t1 + separation_for_resolution(rs, base.fwhm1, f2)
     out = {m: np.full(area.size, np.nan) for m in methods}
     status = np.zeros(area.size, dtype=int)
     for a in range(0, area.size, chunk):
         sl = slice(a, min(a + chunk, area.size))
-        P1, P2 = generate_batch(t, base.t1, base.fwhm1, T1[sl], base.symmetry1, t2[sl], base.fwhm2, T2[sl],
+        P1, P2 = generate_batch(t, base.t1, base.fwhm1, T1[sl], base.symmetry1, t2[sl], f2[sl], T2[sl],
                                 sym[sl])
         res = integrate_batch(t, P1 + P2, settings, return_diagnostics=True)
         status[sl] = res["status"]
@@ -640,6 +768,9 @@ MODEL_TEXT = """MODEL AND ASSUMPTIONS
 - Symmetry parameter: Ph. Eur. 2.2.46 symmetry factor As = W0.05/(2d) = (sL + sR)/(2 sL),
   i.e. sR/sL = 2 As - 1 (= asymmetry factor b/a). As = 1 symmetric, < 1 fronting, > 1 tailing.
 - Peak 1: Gaussian (As = 1.0). Peak 2 area = 100 % - peak 1 area.
+- Tailing convention (peak 2): constant FWHM (default; Monte Carlo always) keeps the entered FWHM, so Rs
+  does not depend on As; constant leading half-width keeps sL = W/(2 sqrt(2 ln 2)), sR = (2 As - 1) sL,
+  actual FWHM = W As, so Rs falls with tailing at fixed retention times.
 - Resolution: Rs = sqrt(2 ln 2) (t2 - t1)/(W1 + W2) = 1.1774 dt/(W1 + W2) (half-height definition;
   Ph. Eur. rounds the constant to 1.18). For bi-Gaussian peaks identical to the tangent (USP) value.
   Target-resolution mode: t2 = t1 + Rs (W1 + W2)/1.1774.

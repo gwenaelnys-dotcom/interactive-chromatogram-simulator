@@ -49,6 +49,20 @@ For the bi-Gaussian model this ratio is independent of the height fraction::
 The model requires ``As > 0.5`` (``sR > 0``).  The equivalent *asymmetry
 factor* at 10 % height (``b/a``) equals ``sR/sL = 2 As - 1``.
 
+Tailing convention (how As2 changes the width of peak 2)
+--------------------------------------------------------
+Two conventions are available for peak 2 (``ChromatogramParameters.tailing_mode``):
+
+* ``constant_fwhm`` (default, used by the Monte Carlo): the FWHM entered by
+  the user is kept, and As only redistributes it between the leading and
+  trailing side.  Half-height resolution therefore does not change with As.
+* ``constant_leading``: the leading half of the peak is kept (``sL`` equal
+  to that of a Gaussian of the entered FWHM, ``sL = W/(2 sqrt(2 ln 2))``)
+  and only the trailing side changes, ``sR = (2 As - 1) sL``.  The actual
+  FWHM is then ``W * As`` and resolution falls as tailing increases, closer
+  to a peak that starts tailing on a real column.  The entered width is the
+  *symmetric-equivalent* FWHM (twice the leading half-width at half height).
+
 Resolution
 ----------
 Resolution is the half-height definition (Ph. Eur. 2.2.46)::
@@ -65,7 +79,7 @@ signal in mAU, area in mAU*min.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict, replace
+from dataclasses import dataclass, field, fields, asdict, replace
 from typing import Optional
 
 import numpy as np
@@ -169,6 +183,21 @@ def separation_for_resolution(resolution, fwhm1, fwhm2):
 RT_MODE_TARGET = "target_resolution"
 RT_MODE_FIXED = "fixed_retention"
 
+TAILING_CONSTANT_FWHM = "constant_fwhm"
+TAILING_CONSTANT_LEADING = "constant_leading"
+TAILING_LABELS = {TAILING_CONSTANT_FWHM: "Constant FWHM",
+                  TAILING_CONSTANT_LEADING: "Constant leading half-width"}
+
+
+def effective_fwhm(fwhm, symmetry, tailing_mode=TAILING_CONSTANT_FWHM):
+    """Actual FWHM of a bi-Gaussian for the entered width, As and tailing convention.
+
+    Element-wise on arrays.  ``constant_leading``: FWHM = W * As (sL fixed)."""
+    fwhm = np.asarray(fwhm, dtype=float)
+    if tailing_mode == TAILING_CONSTANT_LEADING:
+        return fwhm * np.asarray(symmetry, dtype=float)
+    return fwhm + 0.0 * np.asarray(symmetry, dtype=float)
+
 
 @dataclass
 class ChromatogramParameters:
@@ -192,34 +221,42 @@ class ChromatogramParameters:
     baseline_offset: float = 0.0       # mAU
     noise_sd: float = 0.0              # mAU, Gaussian white noise
     noise_seed: int = 12345
+    tailing_mode: str = TAILING_CONSTANT_FWHM   # how As2 changes the width of peak 2
 
     # ----- derived quantities -------------------------------------------
     @property
     def p2_area_pct(self) -> float:
         return 100.0 - self.p1_area_pct
 
+    @property
+    def fwhm2_actual(self) -> float:
+        """Actual FWHM of peak 2 (differs from ``fwhm2`` in the constant-leading convention)."""
+        return float(effective_fwhm(self.fwhm2, self.symmetry2, self.tailing_mode))
+
     def effective_t2(self) -> float:
         if self.rt_mode == RT_MODE_TARGET:
-            return float(self.t1 + separation_for_resolution(self.target_resolution, self.fwhm1, self.fwhm2))
+            return float(self.t1 + separation_for_resolution(self.target_resolution, self.fwhm1,
+                                                             self.fwhm2_actual))
         return float(self.t2)
 
     def nominal_resolution(self) -> float:
         """Resolution implied by the parameters (exact for the model)."""
-        return float(resolution_from_times(self.t1, self.fwhm1, self.effective_t2(), self.fwhm2))
+        return float(resolution_from_times(self.t1, self.fwhm1, self.effective_t2(), self.fwhm2_actual))
 
     def peaks(self):
         a1 = self.total_area * self.p1_area_pct / 100.0
         a2 = self.total_area - a1
         p1 = PeakSpec("Peak 1", self.t1, self.fwhm1, a1, self.symmetry1)
-        p2 = PeakSpec("Peak 2", self.effective_t2(), self.fwhm2, a2, self.symmetry2)
+        p2 = PeakSpec("Peak 2", self.effective_t2(), self.fwhm2_actual, a2, self.symmetry2)
         return p1, p2
 
     def window(self):
         if not self.auto_range:
             return float(self.t_start), float(self.t_end)
         t2 = self.effective_t2()
-        lo = min(self.t1, t2) - self.range_margin_fwhm * max(self.fwhm1, self.fwhm2)
-        hi = max(self.t1, t2) + self.range_margin_fwhm * max(self.fwhm1, self.fwhm2)
+        fw = max(self.fwhm1, self.fwhm2_actual)
+        lo = min(self.t1, t2) - self.range_margin_fwhm * fw
+        hi = max(self.t1, t2) + self.range_margin_fwhm * fw
         return float(lo), float(hi)
 
     def validate(self):
@@ -231,6 +268,8 @@ class ChromatogramParameters:
             problems.append("Peak widths must be positive.")
         if not MIN_SYMMETRY <= self.symmetry2 <= MAX_SYMMETRY:
             problems.append(f"Peak 2 symmetry must lie in [{MIN_SYMMETRY}, {MAX_SYMMETRY}].")
+        if self.tailing_mode not in TAILING_LABELS:
+            problems.append(f"Unknown tailing convention '{self.tailing_mode}'.")
         if self.effective_t2() <= self.t1:
             problems.append("Peak 2 must elute after peak 1 (t2 > t1).")
         lo, hi = self.window()
@@ -249,6 +288,12 @@ class ChromatogramParameters:
 
     def copy(self, **changes):
         return replace(self, **changes)
+
+    @classmethod
+    def from_dict(cls, d):
+        """Build from a dict (unknown keys ignored, missing keys take their defaults)."""
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in dict(d).items() if k in names})
 
 
 # ---------------------------------------------------------------------------

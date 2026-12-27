@@ -20,7 +20,9 @@ import pandas as pd
 import streamlit as st
 
 from chromatogram_engine import (ChromatogramParameters, RT_MODE_FIXED, RT_MODE_TARGET,
-                                 separation_for_resolution, resolution_from_times, symmetry_to_sigma_ratio)
+                                 separation_for_resolution, resolution_from_times, symmetry_to_sigma_ratio,
+                                 TAILING_CONSTANT_FWHM, TAILING_CONSTANT_LEADING, TAILING_LABELS,
+                                 MIN_SYMMETRY, MAX_SYMMETRY)
 from integration_engine import (IntegrationSettings, STATUS_LABELS, STATUS_VALLEY, STATUS_SHOULDER, REASON_TEXT,
                                 METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL, METHOD_LABELS)
 from analysis_engine import (transfer_matrix, dropline_position_scan, suitability_table, peak_to_valley,
@@ -28,7 +30,8 @@ from analysis_engine import (transfer_matrix, dropline_position_scan, suitabilit
 from simulation_engine import (simulate, predefined_scenarios, scenario_parameters, width_sweep,
                                chromatogram_dataframe, single_report, MonteCarloConfig, run_monte_carlo,
                                load_results, DEFAULT_MC_SEED, APP_VERSION, with_dropline, skim_results,
-                               method_comparison, scan, minimum_resolution)
+                               method_comparison, scan, minimum_resolution, animation_frames,
+                               ANIM_VARIABLES)
 import visualization as viz
 
 APP_DIR = Path(__file__).resolve().parent
@@ -74,6 +77,7 @@ DEFAULTS = {
     "p_t_start": _P.t_start, "p_t_end": _P.t_end, "p_baseline": 0.0,
     "p_noise_on": False, "p_noise_sd": 1.0, "p_noise_seed": _P.noise_seed,
     "w_link": "Independent", "w_ratio": 1.0,
+    "p_tailing": TAILING_LABELS[TAILING_CONSTANT_FWHM],
     "s_baseline_model": _S.baseline_model, "s_noise_k": _S.noise_k, "s_smooth": _S.smoothing_fraction,
     "s_valley": _S.valley_min_depth_rel * 100, "s_shoulder": _S.shoulder_min_depth_rel * 100,
     "s_shoulder_slope": _S.shoulder_min_slope_rel * 100, "s_min_peak": _S.min_peak_height_rel * 100,
@@ -218,12 +222,16 @@ def set_rs_preset(v):
 def on_mode_change():
     """Keep the chromatogram continuous when switching retention mode."""
     s = st.session_state
+    p = params_from_state()
     if s.p_rt_mode == MODE_FIXED:
-        s.p_t2 = round(s.p_t1 + float(separation_for_resolution(s.p_target_rs, s.p_fwhm1, s.p_fwhm2)), 4)
+        s.p_t2 = round(p.copy(rt_mode=RT_MODE_TARGET).effective_t2(), 4)
     else:
-        rs = float(resolution_from_times(s.p_t1, s.p_fwhm1, s.p_t2, s.p_fwhm2))
+        rs = p.copy(rt_mode=RT_MODE_FIXED).nominal_resolution()
         set_param("p_target_rs", round(max(0.3, min(3.0, rs)), 4))
     _touch()
+
+
+TAILING_BY_LABEL = {v: k for k, v in TAILING_LABELS.items()}
 
 
 def params_from_state() -> ChromatogramParameters:
@@ -235,7 +243,8 @@ def params_from_state() -> ChromatogramParameters:
         target_resolution=float(s.p_target_rs), t2=float(s.p_t2), dt=float(s.p_dt),
         auto_range=bool(s.p_auto_range), range_margin_fwhm=float(s.p_margin),
         t_start=float(s.p_t_start), t_end=float(s.p_t_end), baseline_offset=float(s.p_baseline),
-        noise_sd=float(s.p_noise_sd) if s.p_noise_on else 0.0, noise_seed=int(s.p_noise_seed))
+        noise_sd=float(s.p_noise_sd) if s.p_noise_on else 0.0, noise_seed=int(s.p_noise_seed),
+        tailing_mode=TAILING_BY_LABEL.get(s.p_tailing, TAILING_CONSTANT_FWHM))
 
 
 def settings_from_state() -> IntegrationSettings:
@@ -257,7 +266,8 @@ def apply_params_to_state(p: ChromatogramParameters, s: IntegrationSettings | No
         "p_margin": p.range_margin_fwhm, "p_t_start": p.t_start, "p_t_end": p.t_end,
         "p_baseline": p.baseline_offset, "p_noise_on": p.noise_sd > 0,
         "p_noise_sd": p.noise_sd if p.noise_sd > 0 else st.session_state.p_noise_sd,
-        "p_noise_seed": p.noise_seed})
+        "p_noise_seed": p.noise_seed,
+        "p_tailing": TAILING_LABELS.get(p.tailing_mode, TAILING_LABELS[TAILING_CONSTANT_FWHM])})
     sync_link_with_widths()
     if s is not None:
         st.session_state.update({
@@ -368,6 +378,15 @@ with st.sidebar:
         kind = "symmetric" if abs(st.session_state.p_sym2 - 1) < 1e-9 else (
             "fronting" if st.session_state.p_sym2 < 1 else "tailing")
         st.caption(f"{kind} · σ_trailing/σ_leading = b/a(10 %) = {r:.2f}")
+        st.segmented_control(
+            "Tailing convention", list(TAILING_LABELS.values()), key="p_tailing", required=True, on_change=_touch,
+            help="How As₂ changes peak 2. Constant FWHM: the entered FWHM₂ is kept and As only moves width from "
+                 "one side to the other, so half-height Rs does not change with As. Constant leading half-width: "
+                 "the front of the peak is kept and only the tail grows; the actual FWHM₂ becomes FWHM₂ × As₂ "
+                 "and Rs falls as tailing increases. The Monte Carlo always uses constant FWHM.")
+        if st.session_state.p_tailing == TAILING_LABELS[TAILING_CONSTANT_LEADING]:
+            st.caption(f"Actual FWHM₂ = FWHM₂ × As₂ = {st.session_state.p_fwhm2 * st.session_state.p_sym2:.4f} min "
+                       "(the width slider sets the symmetric-equivalent FWHM)")
 
     with st.expander("Peak widths (FWHM)", expanded=True):
         st.segmented_control("Width link", [LINK_IND, LINK_EQ, LINK_RATIO], key="w_link", required=True,
@@ -474,9 +493,9 @@ if RESULT is not None:
 st.markdown("## Chromatogram Integration Explorer")
 st.caption("Two-component chromatogram simulation · perpendicular-dropline integration · area transfer analysis")
 
-tabs = st.tabs(["Interactive Explorer", "Scenario Comparison", "Peak Width & Resolution", "Method Development",
-                "Monte Carlo Simulation", "Statistical Analysis", "Model & Methods"])
-TAB_EXPLORER, TAB_SCN, TAB_WIDTH, TAB_DEV, TAB_MC, TAB_STATS, TAB_MODEL = tabs
+tabs = st.tabs(["Interactive Explorer", "Scenario Comparison", "Peak Width & Resolution", "Animation",
+                "Method Development", "Monte Carlo Simulation", "Statistical Analysis", "Model & Methods"])
+TAB_EXPLORER, TAB_SCN, TAB_WIDTH, TAB_ANIM, TAB_DEV, TAB_MC, TAB_STATS, TAB_MODEL = tabs
 
 
 # ---------------------------------------------------------------------------
@@ -1132,16 +1151,194 @@ with TAB_WIDTH:
 
 
 # ---------------------------------------------------------------------------
-# Tab 4 - Method development: minimum resolution and design space (B2, B3)
+# Tab 4 - Animation (one variable changes, everything else fixed)
+# ---------------------------------------------------------------------------
+METHOD_KEYS = {METHOD_LABELS[m]: m for m in (METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL)}
+AN_VARS = list(ANIM_VARIABLES)
+AN_LABEL = {k: v[0] for k, v in ANIM_VARIABLES.items()}
+AN_KEEP_RT, AN_KEEP_RS = "Retention times fixed (Rs changes)", "Resolution fixed (t₂ moves)"
+AN_WIDTH_VARS = ("width_scale", "fwhm1", "fwhm2", "symmetry2")
+
+
+def an_defaults(var, p: ChromatogramParameters):
+    """(from, to, step, min, max, format) for the range inputs of a variable."""
+    if var == "width_scale":
+        return 0.5, 2.0, 0.05, 0.1, 5.0, "%.2f"
+    if var in ("fwhm1", "fwhm2"):
+        w = p.fwhm1 if var == "fwhm1" else p.fwhm2
+        return round(w * 0.5, 4), round(w * 2.0, 4), 0.005, 0.005, 1.0, "%.4f"
+    if var == "symmetry2":
+        return 0.8, 2.0, 0.05, MIN_SYMMETRY, MAX_SYMMETRY, "%.2f"
+    if var == "target_resolution":
+        return 0.6, 2.0, 0.05, 0.2, 4.0, "%.2f"
+    if var == "t2":
+        d = float(separation_for_resolution(1.0, p.fwhm1, p.fwhm2_actual))
+        return round(p.t1 + 0.6 * d, 4), round(p.t1 + 2.0 * d, 4), 0.005, round(p.t1 + 0.001, 4), p.t1 + 50.0, "%.4f"
+    return 1.0, 50.0, 0.5, 0.0, 100.0, "%.2f"
+
+
+def an_preset(var, keep, tailing, a, b):
+    s = st.session_state
+    s.an_var = var
+    lo, hi, *_ = an_defaults(var, PARAMS)
+    s[f"an_from_{var}"], s[f"an_to_{var}"] = (lo if a is None else a), (hi if b is None else b)
+    if keep:
+        s.an_keep = keep
+    if tailing:
+        s.an_tailing = tailing
+
+
+@st.cache_resource(show_spinner=False, max_entries=6)
+def cached_animation(params: str, settings: str, var: str, values: tuple, rt_mode, tailing, method):
+    return animation_frames(ChromatogramParameters.from_dict(json.loads(params)),
+                            IntegrationSettings(**json.loads(settings)), var, np.asarray(values), rt_mode, tailing,
+                            method)
+
+
+@st.cache_resource(show_spinner=False, max_entries=6)
+def cached_animation_figure(key: str, _fr, frame_ms, trail, minor, profiles):
+    return viz.animation_figure(_fr, frame_ms=frame_ms, trail=trail, minor_detail=minor, show_profiles=profiles)
+
+
+with TAB_ANIM:
+    st.markdown("#### Animation · watch the chromatogram change with one variable")
+    st.markdown("<span class='small-note'>Every other input is taken from the parameter panel. All frames share "
+                "the same axes, so what moves is the chromatogram itself. Press ▶ Play or drag the slider under "
+                "the chart; export the animation as a GIF (or MP4) below.</span>", unsafe_allow_html=True)
+    st.session_state.setdefault("an_var", "width_scale")
+    st.session_state.setdefault("an_keep", AN_KEEP_RT)
+    st.session_state.setdefault("an_tailing", TAILING_LABELS[TAILING_CONSTANT_LEADING])
+    pc = st.columns(3)
+    pc[0].button("Preset: peak broadening (fixed tR)", width="stretch", on_click=an_preset,
+                 args=("width_scale", AN_KEEP_RT, None, 0.5, 2.0),
+                 help="Both widths × 0.5 → × 2 with fixed retention times: Rs falls as the peaks broaden.")
+    pc[1].button("Preset: peak 2 tailing (front fixed)", width="stretch", on_click=an_preset,
+                 args=("symmetry2", AN_KEEP_RT, TAILING_LABELS[TAILING_CONSTANT_LEADING], 0.8, 2.0),
+                 help="As₂ 0.8 → 2.0 with the leading half kept: the tail grows, FWHM₂ widens and Rs falls.")
+    pc[2].button("Preset: separation (Rs 0.6 → 2.0)", width="stretch", on_click=an_preset,
+                 args=("target_resolution", None, None, 0.6, 2.0),
+                 help="Target resolution from 0.6 to 2.0 at the panel's widths: peak 2 moves away.")
+    c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1.2])
+    var = c1.selectbox("Variable", AN_VARS, key="an_var", format_func=lambda k: AN_LABEL[k])
+    lo, hi, step, vmin, vmax, f = an_defaults(var, PARAMS)
+    for k, v in ((f"an_from_{var}", lo), (f"an_to_{var}", hi)):
+        if k not in st.session_state or not vmin <= st.session_state[k] <= vmax:
+            st.session_state[k] = v
+    v_from = c2.number_input("From", float(vmin), float(vmax), step=float(step), key=f"an_from_{var}", format=f)
+    v_to = c3.number_input("To", float(vmin), float(vmax), step=float(step), key=f"an_to_{var}", format=f)
+    n_frames = c4.slider("Frames", 5, 80, 30, key="an_frames")
+    d1, d2, d3 = st.columns([1.6, 1.6, 1.4])
+    rt_mode = tailing = None
+    if var in AN_WIDTH_VARS:
+        keep = d1.radio("While it changes, keep", [AN_KEEP_RT, AN_KEEP_RS], key="an_keep",
+                        help="Fixed retention times show how broadening or tailing degrades resolution. Fixed "
+                             "resolution moves peak 2 to compensate, isolating the effect of the peak shape.")
+        rt_mode = RT_MODE_FIXED if keep == AN_KEEP_RT else RT_MODE_TARGET
+    else:
+        d1.caption({"target_resolution": "Retention times follow the target resolution (t₂ moves).",
+                    "t2": "Fixed retention-time mode: Rs follows t₂.",
+                    "p1_area_pct": "Retention times and widths from the panel."}[var])
+    if var == "symmetry2":
+        tl = d2.radio("Tailing convention", list(TAILING_LABELS.values()), key="an_tailing",
+                      help="Constant leading half-width: only the tail grows, FWHM₂ = FWHM₂(entered) × As₂, so "
+                           "Rs falls with tailing. Constant FWHM: shape changes at constant FWHM, Rs stays constant.")
+        tailing = TAILING_BY_LABEL[tl]
+    an_method = d3.selectbox("Split method", list(METHOD_KEYS), key="an_method")
+    o1, o2, o3, o4 = st.columns(4)
+    frame_ms = o1.slider("Speed (ms per frame)", 40, 800, 150, step=10, key="an_ms")
+    trail = o2.toggle("Trail of earlier frames", value=True, key="an_trail")
+    minor = o3.toggle("Minor-peak detail (y zoom)", value=False, key="an_minor")
+    profiles = o4.toggle("Show individual profiles", value=True, key="an_profiles")
+
+    values = tuple(float(v) for v in np.round(np.linspace(v_from, v_to, int(n_frames)), 6))
+    fr = None
+    if PROBLEMS:
+        st.warning("Fix the parameter panel first: " + " ".join(PROBLEMS))
+    elif v_from == v_to:
+        st.info("Choose two different values for *From* and *To*.")
+    else:
+        try:
+            with st.spinner("Simulating frames…"):
+                fr = cached_animation(json.dumps(PARAMS.to_dict(), sort_keys=True),
+                                      json.dumps(SETTINGS.to_dict(), sort_keys=True, default=str), var, values,
+                                      rt_mode, tailing, METHOD_KEYS[an_method])
+        except ValueError as exc:
+            st.warning(f"Some frames are not valid: {exc}")
+    if fr is not None:
+        akey = json.dumps([PARAMS.to_dict(), SETTINGS.to_dict(), var, values, rt_mode, tailing, an_method],
+                          sort_keys=True, default=str)
+        with st.spinner("Building animation…"):
+            fig = cached_animation_figure(akey, fr, int(frame_ms), bool(trail), bool(minor), bool(profiles))
+        show_plot(fig, "anim_chart")
+        tab = fr.table
+        ok = tab["integration_type"].isin(["Valley", "Shoulder"])
+        rs0, rs1 = tab["actual_rs"].iloc[0], tab["actual_rs"].iloc[-1]
+        b = tab["bias1"]
+        p0 = fr.results[0].params
+        st.markdown(
+            f"<span class='small-note'>Over the animation: Rs {rs0:.3f} → {rs1:.3f}; integrated in "
+            f"{int(ok.sum())} of {len(tab)} frames"
+            + (f"; P1 bias from {b.min():+.3f} to {b.max():+.3f} pp" if b.notna().any() else "")
+            + f". All frames on the window {p0.t_start:.3f}–{p0.t_end:.3f} min, sampling {p0.dt:.4g} min.</span>",
+            unsafe_allow_html=True)
+        if var == "symmetry2" and tailing == TAILING_CONSTANT_FWHM:
+            st.info("Constant-FWHM convention: half-height resolution does not change with As₂, only the base of "
+                    "the peak and the bias do. Switch to *Constant leading half-width* to see tailing degrade Rs.")
+
+        st.markdown("##### Export")
+        e1, e2, e3, e4 = st.columns([1.2, 1.2, 1.2, 1.6])
+        bounce = e4.toggle("Play forward then back", value=False, key="an_bounce",
+                           help="GIF/MP4 only: the animation runs to the last value and back.")
+        gsize = e4.selectbox("Size", ["900 × 560 px", "1200 × 746 px", "700 × 436 px"], key="an_size")
+        size_in = {"900 × 560 px": (9.0, 5.6), "1200 × 746 px": (12.0, 7.46), "700 × 436 px": (7.0, 4.36)}[gsize]
+        ekey = akey + json.dumps([frame_ms, trail, minor, profiles, bounce, gsize])
+        store = st.session_state.setdefault("an_exports", {})
+        if store.get("key") != ekey:
+            store.clear()
+            store["key"] = ekey
+        stem = f"chromatogram_animation_{var}"
+        if e1.button("Create GIF", type="primary", width="stretch"):
+            with st.spinner(f"Rendering {len(values)} frames…"):
+                store["gif"] = viz.animation_gif(fr, frame_ms=int(frame_ms), bounce=bounce, size=size_in,
+                                                 trail=trail, minor_detail=minor, show_profiles=profiles)
+        if viz.ffmpeg_available():
+            if e2.button("Create MP4", width="stretch"):
+                with st.spinner(f"Encoding {len(values)} frames…"):
+                    store["mp4"] = viz.animation_mp4(fr, frame_ms=int(frame_ms), bounce=bounce, size=size_in,
+                                                     trail=trail, minor_detail=minor, show_profiles=profiles)
+        else:
+            e2.button("Create MP4", width="stretch", disabled=True,
+                      help="Needs the ffmpeg program installed on the computer running the app.")
+        e3.download_button("Frame data (CSV)", tab.to_csv(index=False).encode(), f"{stem}.csv", "text/csv",
+                           width="stretch")
+        if "gif" in store:
+            g1, g2 = st.columns([3, 1])
+            g1.image(store["gif"], caption=f"GIF preview · {len(store['gif']) / 1e6:.2f} MB")
+            g2.download_button("Download GIF", store["gif"], f"{stem}.gif", "image/gif", width="stretch",
+                               type="primary")
+        if "mp4" in store:
+            st.download_button(f"Download MP4 ({len(store['mp4']) / 1e6:.2f} MB)", store["mp4"], f"{stem}.mp4",
+                               "video/mp4")
+        with st.expander("Frame table"):
+            st.dataframe(tab.rename(columns={
+                "value": AN_LABEL[var], "fwhm2_entered": "FWHM₂ entered", "fwhm2_actual": "FWHM₂ actual",
+                "fwhm1": "FWHM₁", "symmetry2": "As₂", "t2": "t₂", "nominal_rs": "Rs nominal",
+                "actual_rs": "Rs actual", "integration_type": "Integration", "drop_time": "Dropline (min)",
+                "theo_pct1": "P1 theoretical %", "int_pct1": "P1 integrated %", "bias1": "P1 bias (pp)"}),
+                hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# Tab 5 - Method development: minimum resolution and design space (B2, B3)
 # ---------------------------------------------------------------------------
 DEV_AREAS_TABLE = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
 DEV_SYMS = (0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4)
-METHOD_KEYS = {METHOD_LABELS[m]: m for m in (METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL)}
 
 
 def _scan_base(p: ChromatogramParameters) -> dict:
     """Only the inputs that matter for a noise-free scan (cache key)."""
-    return dict(t1=p.t1, fwhm1=p.fwhm1, fwhm2=p.fwhm2, dt=p.dt, total_area=p.total_area)
+    return dict(t1=p.t1, fwhm1=p.fwhm1, fwhm2=p.fwhm2, dt=p.dt, total_area=p.total_area,
+                tailing_mode=p.tailing_mode)
 
 
 @st.cache_data(show_spinner=False, max_entries=48)
@@ -1276,7 +1473,7 @@ with TAB_DEV:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5 - Monte Carlo
+# Tab 6 - Monte Carlo
 # ---------------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading Monte Carlo results…", max_entries=4)
 def cached_load(path, mtime):
@@ -1404,7 +1601,7 @@ with TAB_MC:
 
 
 # ---------------------------------------------------------------------------
-# Tab 6 - Statistical analysis
+# Tab 7 - Statistical analysis
 # ---------------------------------------------------------------------------
 def open_mc_sim(sim_id):
     mc = st.session_state.mc
@@ -1551,7 +1748,7 @@ with TAB_STATS:
 
 
 # ---------------------------------------------------------------------------
-# Tab 7 - Model & methods
+# Tab 8 - Model & methods
 # ---------------------------------------------------------------------------
 with TAB_MODEL:
     st.markdown(r"""
@@ -1566,6 +1763,11 @@ $$y(t)=h\,\exp\!\left(-\frac{(t-t_R)^2}{2\sigma^2}\right),\quad \sigma=\sigma_L\
   $A_s = (\sigma_L+\sigma_R)/(2\sigma_L)$, i.e. $\sigma_R/\sigma_L = 2A_s-1$ (equal to the asymmetry factor $b/a$).
   $A_s=1$: symmetric; $A_s<1$: fronting (broader leading edge); $A_s>1$: tailing (broader trailing edge).
 * Peak 1 is Gaussian ($A_s = 1$). Theoretical areas are exact: $A_1 = A_{tot}\cdot\%_1/100$, $A_2 = A_{tot}-A_1$.
+* **Tailing convention** (peak 2). *Constant FWHM* (default; always used by the Monte Carlo): the entered FWHM is
+  kept and $A_s$ only moves width between the two sides, so half-height $R_s$ does not depend on $A_s$.
+  *Constant leading half-width*: $\sigma_L = W/(2\sqrt{2\ln 2})$ (a Gaussian of the entered width) and
+  $\sigma_R=(2A_s-1)\,\sigma_L$, so the actual FWHM is $W\cdot A_s$ and, at fixed retention times, $R_s$ falls as
+  tailing increases. Target-$R_s$ mode then uses the actual FWHM.
 
 #### Resolution
 $$R_s = \sqrt{2\ln 2}\,\frac{t_2-t_1}{W_{0.5,1}+W_{0.5,2}} \approx 1.1774\,\frac{t_2-t_1}{W_{0.5,1}+W_{0.5,2}}$$

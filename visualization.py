@@ -1002,3 +1002,306 @@ def comparison_png(results: Sequence, shared_axes: bool = True, ncols: int = 2, 
     fig.savefig(buf, format="png", dpi=dpi)
     plt.close(fig)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Animation (one variable changes): Plotly frames + GIF / MP4 export
+# ---------------------------------------------------------------------------
+TRAIL_FRAMES = 8          # earlier frames drawn as a faint trail
+ANIM_MAX_POINTS = 400     # points per curve in the interactive animation (GIF/MP4 use every sample)
+
+
+def _anim_regions(r, split):
+    """Polygons of the areas assigned to peak 1 and peak 2 and the split line, for one frame.
+
+    Returns dict with 'p1', 'p2', 'line' -> (x, y) arrays (empty when non-integrable)."""
+    c, ig = r.chrom, r.integ
+    t, sig = c.t, c.signal
+    empty = (np.array([]), np.array([]))
+    if not ig.integrable:
+        return {"p1": empty, "p2": empty, "line": empty}
+    base_int = ig.raw["baseline"]
+    if split is None:
+        out = {}
+        for key, a, b in (("p1", ig.start_time, ig.drop_time), ("p2", ig.drop_time, ig.end_time)):
+            xs, ys = _segment(t, sig, a, b)
+            _, bs = _segment(t, base_int, a, b)
+            out[key] = _polygon(xs, ys, bs)
+        yd = float(np.interp(ig.drop_time, t, sig))
+        bd = float(np.interp(ig.drop_time, t, base_int))
+        out["line"] = (np.array([ig.drop_time, ig.drop_time]), np.array([bd, yd]))
+        return out
+    xs, ys = _segment(t, sig, ig.start_time, ig.end_time)
+    xs = np.unique(np.concatenate([xs, split.curve_t]))
+    ys = np.interp(xs, t, sig)
+    bs = np.interp(xs, t, base_int)
+    inside = (xs >= split.curve_t[0]) & (xs <= split.curve_t[-1])
+    top = ys.copy()
+    top[inside] = np.minimum(ys[inside], np.interp(xs[inside], split.curve_t, split.curve_y) + bs[inside])
+    parent = 2 if split.rider == 1 else 1
+    rx = split.curve_t
+    rb = np.interp(rx, t, base_int)
+    out = {f"p{parent}": _polygon(xs, top, bs),
+           f"p{split.rider}": _polygon(rx, np.interp(rx, t, sig), split.curve_y + rb),
+           "line": (rx, split.curve_y + rb)}
+    return out
+
+
+def _anim_text(fr, i):
+    r, row = fr.results[i], fr.table.iloc[i]
+    unit = f" {fr.unit}" if fr.unit and fr.unit != "×" else ""
+    val = f"×{row['value']:.3g}" if fr.unit == "×" else f"{row['value']:.4g}{unit}"
+    bias = f"{row['bias1']:+.3f} pp" if np.isfinite(row["bias1"]) else "n/a"
+    p1 = f"{row['int_pct1']:.3f} %" if np.isfinite(row["int_pct1"]) else "not integrated"
+    return (f"{fr.label} = {val}   ·   Rs {row['actual_rs']:.3f}   ·   {row['integration_type']}   ·   "
+            f"P1 {p1} (theoretical {row['theo_pct1']:.3g} %)   ·   P1 bias {bias}")
+
+
+def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = True,
+                     minor_detail: bool = False, show_profiles: bool = True) -> go.Figure:
+    """Plotly animation: chromatogram (top) and Rs / P1 bias building up (bottom)."""
+    off = fr.results[0].chrom.baseline_true
+    off = float(np.mean(off)) if np.ndim(off) else float(off)
+    tab = fr.table
+    xv = tab["value"].to_numpy()
+    fig = make_subplots(rows=2, cols=1, row_heights=[0.68, 0.32], vertical_spacing=0.12,
+                        specs=[[{}], [{"secondary_y": True}]])
+    x0, x1 = fr.x_range
+
+    def frame_traces(i):
+        r = fr.results[i]
+        c = r.chrom
+        m = np.flatnonzero((c.t >= x0) & (c.t <= x1))
+        m = m[::max(1, m.size // ANIM_MAX_POINTS)]          # keep the figure light (many frames)
+        t = c.t[m]
+        reg = {k: (x[::max(1, x.size // ANIM_MAX_POINTS)], y[::max(1, y.size // ANIM_MAX_POINTS)])
+               if k != "line" or x.size > 2 else (x, y) for k, (x, y) in _anim_regions(r, fr.splits[i]).items()}
+        trail_x, trail_y = [np.array([])], [np.array([])]
+        if trail:
+            for j in range(max(0, i - TRAIL_FRAMES), i):
+                cj = fr.results[j].chrom
+                mj = (cj.t >= x0) & (cj.t <= x1)
+                kj = max(1, int(mj.sum()) // (ANIM_MAX_POINTS // 3))
+                trail_x += [cj.t[mj][::kj], [np.nan]]
+                trail_y += [cj.signal[mj][::kj], [np.nan]]
+        trail_x, trail_y = np.concatenate(trail_x), np.concatenate(trail_y)   # NaN = gap between frames
+        sl = slice(0, i + 1)
+        line_name = "Dropline" if fr.splits[i] is None else "Skim"
+        return [
+            go.Scatter(x=trail_x, y=trail_y, mode="lines", line=dict(color="rgba(120,120,120,0.25)", width=1),
+                       name=f"Last {TRAIL_FRAMES} frames", hoverinfo="skip", showlegend=trail),
+            go.Scatter(x=reg["p1"][0], y=reg["p1"][1], fill="toself", fillcolor=F_P1, mode="lines",
+                       line=dict(width=0), name="Assigned to peak 1", hoverinfo="skip"),
+            go.Scatter(x=reg["p2"][0], y=reg["p2"][1], fill="toself", fillcolor=F_P2, mode="lines",
+                       line=dict(width=0), name="Assigned to peak 2", hoverinfo="skip"),
+            go.Scatter(x=t, y=c.p1[m] + off, mode="lines", line=dict(color=C_P1, width=1.4, dash="dot"),
+                       name="Peak 1 profile", visible=True if show_profiles else "legendonly"),
+            go.Scatter(x=t, y=c.p2[m] + off, mode="lines", line=dict(color=C_P2, width=1.4, dash="dot"),
+                       name="Peak 2 profile", visible=True if show_profiles else "legendonly"),
+            go.Scatter(x=t, y=c.signal[m], mode="lines", line=dict(color=C_SIG, width=2.2), name="Combined signal"),
+            go.Scatter(x=reg["line"][0], y=reg["line"][1], mode="lines",
+                       line=dict(color=C_DROP, width=2.4, dash="dash"), name=line_name, hoverinfo="skip"),
+            go.Scatter(x=xv[sl], y=tab["actual_rs"].to_numpy()[sl], mode="lines+markers",
+                       line=dict(color=C_SIG, width=2), marker=dict(size=5), name="Rs (actual)",
+                       hovertemplate="%{x:.4g}: Rs %{y:.3f}<extra></extra>"),
+            go.Scatter(x=xv[sl], y=tab["bias1"].to_numpy()[sl], mode="lines+markers",
+                       line=dict(color=C_P1, width=2), marker=dict(size=5), name="P1 bias (pp)",
+                       hovertemplate="%{x:.4g}: bias %{y:+.4f} pp<extra></extra>"),
+        ]
+
+    _frame_traces = frame_traces
+
+    def frame_traces(i):          # float32 arrays: half the size of the embedded frames
+        out = _frame_traces(i)
+        for tr in out:
+            if tr.x is not None and len(tr.x):
+                tr.x = np.asarray(tr.x, dtype=np.float32)
+                tr.y = np.asarray(tr.y, dtype=np.float32)
+        return out
+
+    for tr in frame_traces(0)[:7]:
+        fig.add_trace(tr, row=1, col=1)
+    tr = frame_traces(0)
+    fig.add_trace(tr[7], row=2, col=1, secondary_y=False)
+    fig.add_trace(tr[8], row=2, col=1, secondary_y=True)
+    # faint full curves (static) so the bottom panel shows where the animation is heading
+    fig.add_trace(go.Scatter(x=xv, y=tab["actual_rs"], mode="lines", line=dict(color="rgba(43,43,43,0.18)", width=1),
+                             hoverinfo="skip", showlegend=False), row=2, col=1, secondary_y=False)
+    fig.add_trace(go.Scatter(x=xv, y=tab["bias1"], mode="lines", line=dict(color="rgba(37,125,224,0.22)", width=1),
+                             hoverinfo="skip", showlegend=False), row=2, col=1, secondary_y=True)
+    names = [f"{v:.6g}" for v in xv]
+    frames = []
+    for i in range(len(xv)):
+        frames.append(go.Frame(data=frame_traces(i), traces=list(range(9)), name=names[i],
+                               layout=go.Layout(annotations=[_anim_annotation(_anim_text(fr, i))])))
+    fig.frames = frames
+    _layout(fig, height, hovermode="closest")
+    ymax = (fr.y_minor if minor_detail else fr.y_max * 1.06)
+    fig.update_xaxes(range=[x0, x1], title_text="Retention time (min)", row=1, col=1)
+    fig.update_yaxes(range=[off - 0.02 * ymax, off + ymax], title_text="Signal (mAU)", row=1, col=1)
+    pad = 0.04 * (xv.max() - xv.min() or 1)
+    unit = f" ({fr.unit})" if fr.unit and fr.unit != "×" else ""
+    fig.update_xaxes(range=[xv.min() - pad, xv.max() + pad], title_text=fr.label + unit, row=2, col=1)
+    rs = tab["actual_rs"].to_numpy()
+    fig.update_yaxes(range=[0, max(2.2, float(np.nanmax(rs)) * 1.08)], title_text="Rs (actual)", row=2, col=1,
+                     secondary_y=False)
+    b = tab["bias1"].to_numpy()
+    bmax = float(np.nanmax(np.abs(b))) if np.isfinite(b).any() else 1.0
+    bmax = max(bmax * 1.15, 0.01)
+    fig.update_yaxes(range=[-bmax, bmax], title_text="P1 bias (pp)", row=2, col=1, secondary_y=True,
+                     showgrid=False, color=C_P1, zeroline=True, zerolinecolor="rgba(37,125,224,0.35)",
+                     tickmode="auto", nticks=6)
+    play = dict(frame=dict(duration=frame_ms, redraw=True), fromcurrent=True, transition=dict(duration=0),
+                mode="immediate")
+    fig.update_layout(
+        annotations=[_anim_annotation(_anim_text(fr, 0))],
+        margin=dict(l=70, r=70, t=70, b=150),
+        legend=dict(orientation="h", yanchor="bottom", y=1.04, x=0),
+        updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.13, xanchor="left", yanchor="top",
+                          pad=dict(r=8, t=0), showactive=False,
+                          buttons=[dict(label="▶ Play", method="animate", args=[None, play]),
+                                   dict(label="❚❚ Pause", method="animate",
+                                        args=[[None], dict(frame=dict(duration=0, redraw=False),
+                                                           mode="immediate", transition=dict(duration=0))])])],
+        sliders=[dict(active=0, x=0.16, len=0.84, y=-0.1, yanchor="top", pad=dict(t=0, b=0),
+                      currentvalue=dict(prefix=fr.label + " = ", font=dict(size=13)),
+                      steps=[dict(label=f"{v:.4g}", method="animate",
+                                  args=[[n], dict(mode="immediate", frame=dict(duration=0, redraw=True),
+                                                  transition=dict(duration=0))]) for v, n in zip(xv, names)])])
+    return fig
+
+
+def _anim_annotation(text):
+    return dict(text=text, xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom",
+                showarrow=False, font=dict(size=13, color=C_TEXT), bgcolor="rgba(255,255,255,0.85)")
+
+
+def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_detail=False, show_profiles=True):
+    """Yield one RGB PIL image per frame index in ``i_list`` (matplotlib rendering)."""
+    from PIL import Image
+    plt = _mpl()
+    fig = plt.figure(figsize=size, dpi=dpi)
+    gs = fig.add_gridspec(2, 1, height_ratios=[2.3, 1], hspace=0.42)
+    ax, axb = fig.add_subplot(gs[0]), fig.add_subplot(gs[1])
+    axr = axb.twinx()
+    tab = fr.table
+    xv = tab["value"].to_numpy()
+    rs = tab["actual_rs"].to_numpy()
+    b = tab["bias1"].to_numpy()
+    bmax = max((float(np.nanmax(np.abs(b))) if np.isfinite(b).any() else 1.0) * 1.15, 0.01)
+    x0, x1 = fr.x_range
+    off0 = fr.results[0].chrom.baseline_true
+    off0 = float(np.mean(off0)) if np.ndim(off0) else float(off0)
+    ymax = fr.y_minor if minor_detail else fr.y_max * 1.06
+    unit = f" ({fr.unit})" if fr.unit and fr.unit != "×" else ""
+    try:
+        for i in i_list:
+            for a in (ax, axb, axr):
+                a.cla()
+            r = fr.results[i]
+            c = r.chrom
+            m = (c.t >= x0) & (c.t <= x1)
+            if trail:
+                for j in range(max(0, i - TRAIL_FRAMES), i):
+                    cj = fr.results[j].chrom
+                    mj = (cj.t >= x0) & (cj.t <= x1)
+                    age = (i - j) / TRAIL_FRAMES
+                    ax.plot(cj.t[mj], cj.signal[mj], color="#7a7a7a", alpha=0.32 * (1 - age) + 0.04, lw=0.8)
+            reg = _anim_regions(r, fr.splits[i])
+            for key, col in (("p1", C_P1), ("p2", C_P2)):
+                if reg[key][0].size:
+                    ax.fill(reg[key][0], reg[key][1], color=col, alpha=0.2, lw=0,
+                            label=f"Assigned to peak {key[1]}")
+            if show_profiles:
+                ax.plot(c.t[m], c.p1[m] + off0, color=C_P1, lw=1.1, ls=":", label="Peak 1 profile")
+                ax.plot(c.t[m], c.p2[m] + off0, color=C_P2, lw=1.1, ls=":", label="Peak 2 profile")
+            ax.plot(c.t[m], c.signal[m], color=C_SIG, lw=1.8, label="Combined signal")
+            if reg["line"][0].size:
+                ax.plot(reg["line"][0], reg["line"][1], color=C_DROP, lw=2, ls="--",
+                        label="Dropline" if fr.splits[i] is None else "Skim")
+            ax.set_xlim(x0, x1)
+            ax.set_ylim(off0 - 0.02 * ymax, off0 + ymax)
+            ax.set_xlabel("Retention time (min)")
+            ax.set_ylabel("Signal (mAU)")
+            ax.legend(loc="upper right", fontsize=7.5, frameon=False)
+            ax.set_title(_anim_text(fr, i).replace("   ·   ", " · "), fontsize=8.6, loc="left")
+            sl = slice(0, i + 1)
+            axb.plot(xv, rs, color=C_SIG, alpha=0.18, lw=1)
+            axb.plot(xv[sl], rs[sl], color=C_SIG, lw=1.8, marker="o", ms=3, label="Rs (actual)")
+            axr.plot(xv, b, color=C_P1, alpha=0.22, lw=1)
+            axr.plot(xv[sl], b[sl], color=C_P1, lw=1.8, marker="o", ms=3, label="P1 bias (pp)")
+            axr.axhline(0, color=C_P1, lw=0.6, alpha=0.4)
+            pad = 0.04 * (xv.max() - xv.min() or 1)
+            axb.set_xlim(xv.min() - pad, xv.max() + pad)
+            axb.set_ylim(0, max(2.2, float(np.nanmax(rs)) * 1.08))
+            axr.set_ylim(-bmax, bmax)
+            axb.set_xlabel(fr.label + unit)
+            axb.set_ylabel("Rs (actual)")
+            axr.yaxis.tick_right()
+            axr.yaxis.set_label_position("right")
+            axr.set_ylabel("P1 bias (pp)", color=C_P1)
+            axr.tick_params(axis="y", colors=C_P1)
+            axr.grid(False)
+            axr.spines["right"].set_visible(True)
+            h1, l1 = axb.get_legend_handles_labels()
+            h2, l2 = axr.get_legend_handles_labels()
+            axb.legend(h1 + h2, l1 + l2, loc="lower left", bbox_to_anchor=(0, 1.0), fontsize=7.5, frameon=False,
+                       ncol=2, borderaxespad=0.2)
+            fig.canvas.draw()
+            img = Image.frombuffer("RGBA", fig.canvas.get_width_height(), fig.canvas.buffer_rgba(), "raw",
+                                   "RGBA", 0, 1).convert("RGB")
+            yield img
+    finally:
+        plt.close(fig)
+
+
+def _anim_order(n, bounce):
+    order = list(range(n))
+    if bounce and n > 2:
+        order += list(range(n - 2, 0, -1))
+    return order
+
+
+def animation_gif(fr, frame_ms: int = 150, hold_last_ms: int = 1200, bounce: bool = False,
+                  size=(9.0, 5.6), dpi: int = 100, **kw) -> bytes:
+    """Animated GIF (Pillow) of the animation frames; loops forever."""
+    from PIL import Image
+    order = _anim_order(len(fr.results), bounce)
+    imgs = list(_anim_mpl_frames(fr, order, size=size, dpi=dpi, **kw))
+    pal = imgs[0].quantize(colors=128, method=Image.Quantize.MEDIANCUT)
+    frames = [im.quantize(palette=pal, dither=Image.Dither.NONE) for im in imgs]
+    durations = [frame_ms] * len(frames)
+    last = len(fr.results) - 1
+    for k, i in enumerate(order):
+        if i == last or (bounce and i == 0 and k == 0):
+            durations[k] = max(frame_ms, hold_last_ms)
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0,
+                   disposal=1, optimize=False)
+    return buf.getvalue()
+
+
+def ffmpeg_available() -> bool:
+    import shutil
+    return shutil.which("ffmpeg") is not None
+
+
+def animation_mp4(fr, frame_ms: int = 150, bounce: bool = False, size=(9.0, 5.6), dpi: int = 100, **kw) -> bytes:
+    """H.264 MP4 of the animation (needs the ffmpeg program on the PATH)."""
+    import subprocess
+    import tempfile
+    if not ffmpeg_available():
+        raise RuntimeError("ffmpeg is not installed")
+    order = _anim_order(len(fr.results), bounce)
+    imgs = list(_anim_mpl_frames(fr, order, size=size, dpi=dpi, **kw))
+    w, h = imgs[0].size
+    fps = 1000.0 / max(frame_ms, 10)
+    with tempfile.TemporaryDirectory() as d:
+        out = f"{d}/anim.mp4"
+        # raw RGB frames through a pipe (no intermediate PNG files)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                        "-s", f"{w}x{h}", "-framerate", f"{fps:.4f}", "-i", "-",
+                        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-c:v", "libx264", out],
+                       input=b"".join(im.tobytes() for im in imgs), check=True)
+        with open(out, "rb") as fh:
+            return fh.read()

@@ -1,7 +1,7 @@
 ==============================================================================
 SCIENTIFIC VALIDATION REPORT - Chromatogram Simulator and Integration Explorer
-Created (UTC): 2026-12-15T08:36:53+00:00
-Software: python 3.13.18, numpy 2.5.3, scipy 1.18.1, pandas 3.0.5, platform Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39, streamlit 1.68.0, plotly 7.2.0
+Created (UTC): 2026-12-27T06:18:20+00:00
+Software: python 3.13.18, numpy 2.5.3, scipy 1.18.1, pandas 3.0.5, platform Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39, streamlit 1.68.0, plotly 7.2.0
 ==============================================================================
 
 Case: 1. Two clearly separated Gaussian peaks
@@ -354,6 +354,32 @@ Case: resolution scans (minimum Rs, design space) vs the single-chromatogram eng
   P1 5 %, As₂ 1.0, |bias| ≤ 0.1 pp: minimum Rs tangent = 1.792 (interpolated)
   P1 5 %, As₂ 1.0, |bias| ≤ 0.1 pp: minimum Rs exponential = 1.739 (interpolated)
   [PASS] Minimum Rs: every higher scanned Rs passes, the Rs just below fails
+
+Case: tailing convention of peak 2 (P1 10 %, fixed t1 = 5.0, t2 = 5.25 min, FWHM 0.10 min)
+  As2 0.7: constant FWHM -> Rs 1.4718; constant leading -> FWHM2 0.0700 min, Rs 1.7315, Valley, bias +0.0340 pp
+  As2 1.0: constant FWHM -> Rs 1.4718; constant leading -> FWHM2 0.1000 min, Rs 1.4718, Valley, bias +0.0248 pp
+  As2 1.4: constant FWHM -> Rs 1.4718; constant leading -> FWHM2 0.1400 min, Rs 1.2265, Valley, bias +0.0180 pp
+  As2 2.0: constant FWHM -> Rs 1.4718; constant leading -> FWHM2 0.2000 min, Rs 0.9812, Valley, bias +0.0123 pp
+  [PASS] Constant FWHM: measured FWHM2 equals the entered FWHM for As 0.7-2.0  (max rel. dev. 1.2e-06)
+  [PASS] Constant FWHM: half-height Rs does not change with As  (range 8.6e-07)
+  [PASS] Constant leading: measured FWHM2 = entered FWHM x As  (max rel. dev. 8.5e-15)
+  [PASS] Constant leading: leading sigma unchanged (from the 5 % front half-width)  (max rel. dev. 4.6e-09)
+  [PASS] Constant leading: actual Rs = nominal Rs from the actual widths  (max 1.4e-13)
+  [PASS] Constant leading: Rs decreases strictly as tailing increases (fixed t2)  (Rs 1.731 -> 0.981)
+  [PASS] Constant leading: peak 2 area unchanged (90.000 mAU·min)  (max rel. dev. 1.6e-16)
+  [PASS] Constant leading in target-Rs mode: actual Rs equals the target for any As  (max 4.1e-07)
+  [PASS] Default convention is constant FWHM (v1.1 results unchanged)
+
+Case: animation frames
+  [PASS] Animation: every frame on the same time axis
+  [PASS] Broadening at fixed retention times: Rs x width scale is constant  (Rs·s = 1.5000 ± 1.5e-06)
+  [PASS] Animation frame = direct simulation of the same parameters  (max |Δ| 0.0e+00 pp)
+  [PASS] Resolution animation: actual Rs follows the animated target  (max 1.2e-07)
+  [PASS] Tailing animation (constant leading, fixed tR): Rs falls frame by frame  (Rs 1.667 -> 1.000)
+  [PASS] Tailing animation (fixed Rs): t2 moves, Rs stays at the base value
+  [PASS] GIF export: one image per frame (forward), 2n-2 with back-and-forth, 900 x 560 px  (7 / 12 frames, 900x560, 160 kB)
+  [PASS] MP4 export (ffmpeg available): valid MP4 container  (35 kB)
+  [PASS] Interactive animation: one Plotly frame per value
 
 ==============================================================================
 RESULT: ALL CHECKS PASSED

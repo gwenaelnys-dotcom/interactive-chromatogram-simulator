@@ -27,13 +27,15 @@ import numpy as np
 from scipy.signal import find_peaks
 from scipy.special import erf
 
-from chromatogram_engine import (ChromatogramParameters, RT_MODE_FIXED, separation_for_resolution,
-                                 bigaussian_sigmas, measure_peak)
+from chromatogram_engine import (ChromatogramParameters, RT_MODE_FIXED, RT_MODE_TARGET, separation_for_resolution,
+                                 bigaussian_sigmas, measure_peak, TAILING_CONSTANT_FWHM, TAILING_CONSTANT_LEADING,
+                                 SQRT_2LN2)
 from integration_engine import IntegrationSettings, STATUS_VALLEY, STATUS_SHOULDER, STATUS_NON_INTEGRABLE
 from integration_engine import METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTIAL
 from analysis_engine import dropline_position_scan, peak_to_valley, signal_to_noise, blank_noise
 from simulation_engine import (simulate, MonteCarloConfig, _batch, software_versions, with_dropline,
-                               skim_results, scan, minimum_resolution)
+                               skim_results, scan, minimum_resolution, animation_frames,
+                               animation_parameters)
 
 LINES = []
 FAILURES = []
@@ -269,6 +271,103 @@ def extended_checks():
     check("Minimum Rs: every higher scanned Rs passes, the Rs just below fails", ok_all)
 
 
+def animation_checks():
+    """Tailing convention (constant FWHM / constant leading half-width) and animation frames."""
+    log("")
+    log("Case: tailing convention of peak 2 (P1 10 %, fixed t1 = 5.0, t2 = 5.25 min, FWHM 0.10 min)")
+    syms = np.round(np.arange(0.7, 2.01, 0.1), 2)
+    worst_fw, rs_const = 0.0, []
+    worst_lead, worst_rs, worst_area, worst_as = 0.0, 0.0, 0.0, 0.0
+    rs_lead = []
+    for sym in syms:
+        base = ChromatogramParameters(p1_area_pct=10, symmetry2=float(sym), rt_mode=RT_MODE_FIXED, t2=5.25)
+        r = simulate(base.copy(tailing_mode=TAILING_CONSTANT_FWHM))
+        m2 = measure_peak(r.chrom.t, r.chrom.p2)
+        worst_fw = max(worst_fw, abs(m2["fwhm"] - 0.10) / 0.10)
+        rs_const.append(r.actual_rs)
+        r = simulate(base.copy(tailing_mode=TAILING_CONSTANT_LEADING))
+        m2 = measure_peak(r.chrom.t, r.chrom.p2)
+        worst_lead = max(worst_lead, abs(m2["fwhm"] - 0.10 * sym) / (0.10 * sym))
+        sl_meas = m2["d005"] / np.sqrt(2 * np.log(20.0))
+        worst_as = max(worst_as, abs(sl_meas - 0.10 / (2 * SQRT_2LN2)) / (0.10 / (2 * SQRT_2LN2)))
+        worst_rs = max(worst_rs, abs(r.actual_rs - r.params.nominal_resolution()))
+        worst_area = max(worst_area, abs(np.trapezoid(r.chrom.p2, r.chrom.t) - 90.0) / 90.0)
+        rs_lead.append(r.actual_rs)
+        if sym in (0.7, 1.0, 1.4, 2.0):
+            log(f"  As2 {sym:.1f}: constant FWHM -> Rs {rs_const[-1]:.4f}; constant leading -> FWHM2 "
+                f"{m2['fwhm']:.4f} min, Rs {rs_lead[-1]:.4f}, {r.integ.status_label}, bias {r.balance.bias1:+.4f} pp")
+    check("Constant FWHM: measured FWHM2 equals the entered FWHM for As 0.7-2.0", worst_fw < 1e-4,
+          f"max rel. dev. {worst_fw:.1e}")
+    check("Constant FWHM: half-height Rs does not change with As", np.ptp(rs_const) < 1e-4,
+          f"range {np.ptp(rs_const):.1e}")
+    check("Constant leading: measured FWHM2 = entered FWHM x As", worst_lead < 1e-4, f"max rel. dev. {worst_lead:.1e}")
+    check("Constant leading: leading sigma unchanged (from the 5 % front half-width)", worst_as < 1e-3,
+          f"max rel. dev. {worst_as:.1e}")
+    check("Constant leading: actual Rs = nominal Rs from the actual widths", worst_rs < 1e-4, f"max {worst_rs:.1e}")
+    check("Constant leading: Rs decreases strictly as tailing increases (fixed t2)",
+          bool(np.all(np.diff(rs_lead) < 0)), f"Rs {rs_lead[0]:.3f} -> {rs_lead[-1]:.3f}")
+    check("Constant leading: peak 2 area unchanged (90.000 mAU·min)", worst_area < 1e-6, f"max rel. dev. {worst_area:.1e}")
+    dev = max(abs(simulate(ChromatogramParameters(p1_area_pct=5, symmetry2=float(a), target_resolution=1.2,
+                                                  tailing_mode=TAILING_CONSTANT_LEADING)).actual_rs - 1.2)
+              for a in (0.8, 1.3, 1.9))
+    check("Constant leading in target-Rs mode: actual Rs equals the target for any As", dev < 1e-4, f"max {dev:.1e}")
+    a = simulate(ChromatogramParameters(p1_area_pct=5, symmetry2=1.3, target_resolution=1.0))
+    b = simulate(ChromatogramParameters.from_dict({k: v for k, v in a.params.to_dict().items() if k != "tailing_mode"}))
+    check("Default convention is constant FWHM (v1.1 results unchanged)",
+          a.params.tailing_mode == TAILING_CONSTANT_FWHM and a.balance.int_pct1 == b.balance.int_pct1)
+
+    log("")
+    log("Case: animation frames")
+    base = ChromatogramParameters(p1_area_pct=10, target_resolution=1.5)
+    st = IntegrationSettings()
+    fr = animation_frames(base, st, "width_scale", np.linspace(0.6, 2.0, 15), rt_mode=RT_MODE_FIXED)
+    same_axis = all(np.array_equal(r.chrom.t, fr.results[0].chrom.t) for r in fr.results)
+    check("Animation: every frame on the same time axis", same_axis)
+    prod = np.array([r.actual_rs * v for r, v in zip(fr.results, fr.values)])
+    check("Broadening at fixed retention times: Rs x width scale is constant", np.ptp(prod) < 1e-4,
+          f"Rs·s = {prod.mean():.4f} ± {np.ptp(prod):.1e}")
+    worst = 0.0
+    for v, r in zip(fr.values, fr.results):
+        p = animation_parameters(base, "width_scale", v, RT_MODE_FIXED).copy(
+            auto_range=False, t_start=r.params.t_start, t_end=r.params.t_end, dt=r.params.dt)
+        d = simulate(p, st)
+        if d.integ.integrable != r.integ.integrable:
+            worst = np.inf
+        elif d.integ.integrable:
+            worst = max(worst, abs(d.balance.int_pct1 - r.balance.int_pct1))
+    check("Animation frame = direct simulation of the same parameters", worst < 1e-12, f"max |Δ| {worst:.1e} pp")
+    fr2 = animation_frames(base, st, "target_resolution", np.linspace(0.8, 2.0, 7))
+    dev = float(np.max(np.abs(fr2.table.actual_rs - fr2.values)))
+    check("Resolution animation: actual Rs follows the animated target", dev < 1e-4, f"max {dev:.1e}")
+    fr3 = animation_frames(base, st, "symmetry2", np.linspace(0.8, 2.0, 7), rt_mode=RT_MODE_FIXED,
+                           tailing_mode=TAILING_CONSTANT_LEADING)
+    check("Tailing animation (constant leading, fixed tR): Rs falls frame by frame",
+          bool(np.all(np.diff(fr3.table.actual_rs) < 0)),
+          f"Rs {fr3.table.actual_rs.iloc[0]:.3f} -> {fr3.table.actual_rs.iloc[-1]:.3f}")
+    fr4 = animation_frames(base, st, "symmetry2", np.linspace(0.8, 2.0, 7), rt_mode=RT_MODE_TARGET,
+                           tailing_mode=TAILING_CONSTANT_LEADING)
+    check("Tailing animation (fixed Rs): t2 moves, Rs stays at the base value",
+          float(np.ptp(fr4.table.actual_rs)) < 1e-4 and float(np.ptp(fr4.table.t2)) > 0.01)
+    try:
+        import io as _io
+        from PIL import Image
+        import visualization as viz
+        g = viz.animation_gif(fr2, frame_ms=100)
+        im = Image.open(_io.BytesIO(g))
+        n_fwd = im.n_frames
+        im2 = Image.open(_io.BytesIO(viz.animation_gif(fr2, frame_ms=100, bounce=True)))
+        check("GIF export: one image per frame (forward), 2n-2 with back-and-forth, 900 x 560 px",
+              n_fwd == 7 and im2.n_frames == 12 and im.size == (900, 560),
+              f"{n_fwd} / {im2.n_frames} frames, {im.size[0]}x{im.size[1]}, {len(g) / 1e3:.0f} kB")
+        if viz.ffmpeg_available():
+            mp4 = viz.animation_mp4(fr2, frame_ms=100)
+            check("MP4 export (ffmpeg available): valid MP4 container", mp4[4:8] == b"ftyp", f"{len(mp4) / 1e3:.0f} kB")
+        f = viz.animation_figure(fr2)
+        check("Interactive animation: one Plotly frame per value", len(f.frames) == 7)
+    except ImportError as exc:  # pragma: no cover
+        log(f"  (export checks skipped: {exc})")
+
+
 def main():
     log("=" * 78)
     log("SCIENTIFIC VALIDATION REPORT - Chromatogram Simulator and Integration Explorer")
@@ -367,6 +466,7 @@ def main():
     check("Batch gain/loss identity holds", ident < 1e-9, f"max residual {ident:.1e}")
 
     extended_checks()
+    animation_checks()
 
     log("")
     log("=" * 78)

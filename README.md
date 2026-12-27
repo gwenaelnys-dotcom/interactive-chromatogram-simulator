@@ -35,24 +35,27 @@ python simulation_engine.py --n 1000000 --seed 20261211 --out mc_results/my_run 
 
 | File | Purpose |
 |---|---|
-| `app.py` | Streamlit user interface (7 tabs + parameter panel) |
+| `app.py` | Streamlit user interface (8 tabs + parameter panel) |
 | `chromatogram_engine.py` | Bi-Gaussian peak model, parameters, resolution, profile measurements |
 | `integration_engine.py` | Signal-only valley/shoulder detection and perpendicular-dropline integration (vectorised; one engine for the explorer and the Monte Carlo); tangent and exponential skims |
 | `analysis_engine.py` | Area balance, gain/loss decomposition, bias, transfer matrix, overlap; manual dropline, bias vs dropline position, peak-to-valley ratio, S/N |
 | `simulation_engine.py` | Single simulation, 27 scenarios, width sweeps, method comparison, Rs × area × As₂ scans and minimum-Rs search, batched Monte Carlo, traceability reports, CLI |
 | `visualization.py` | Plotly figures and matplotlib PNG export |
 | `validation.py` | Validation suite for section 14 of the specification |
-| `validation_report.txt` | Output of the last validation run (273 checks, all passed) |
+| `validation_report.txt` | Output of the last validation run (291 checks, all passed) |
 | `examples/` | Example exports: PNG (dropline and tangent skim), chromatogram CSV, results CSV, traceability report, minimum-Rs requirement table |
 | `mc_results/run_reference_n1000000_seed20261211/` | Summary, configuration and traceability report of the reference Monte Carlo run of 1,000,000 chromatograms (the per-simulation CSVs are not in the repository; see section 7) |
 
 ## 3. Using the application
 
-**Parameter panel (sidebar)**: drives tabs 1–4. All changes recompute the chromatogram and
+**Parameter panel (sidebar)**: drives tabs 1–5. All changes recompute the chromatogram and
 integration immediately.
 
 * Peak 1: theoretical % area (slider + exact field), t₁; Gaussian (As = 1.0, fixed).
-* Peak 2: % area = 100 − peak 1; symmetry factor As₂ from 0.7 to 1.4 in steps of 0.1.
+* Peak 2: % area = 100 − peak 1; symmetry factor As₂ from 0.7 to 1.4 in steps of 0.1, and the
+  **tailing convention** (see section 4): *Constant FWHM* (default; As only redistributes the
+  entered width) or *Constant leading half-width* (the front is kept, only the tail grows, the
+  actual FWHM₂ becomes FWHM₂ × As₂ and Rs falls with tailing).
 * Peak widths (FWHM, 0.02–0.50 min, step 0.001): a **width link** sets how the two sliders
   interact. *Independent*: each slider moves one peak. *Equal*: both peaks always share one
   width. *Locked ratio*: moving either slider scales both and keeps FWHM₂/FWHM₁. The
@@ -125,7 +128,27 @@ A **both peaks** scale multiplies the two widths together (on top of the individ
 Reference and modified chromatograms are shown side by side. Sweeps compare both modes for
 actual Rs, theoretical overlap and peak 1 bias. Includes an overlay at several widths.
 
-**Tab 4, Method Development**: how much resolution is enough? Noise-free scans with the
+**Tab 4, Animation**: one variable changes while everything else comes from the parameter
+panel: both widths (scale factor), FWHM₁, FWHM₂, As₂, target Rs, t₂ or the P1 area. Choose the
+range and the number of frames (5–80). For widths and As₂ you choose whether the retention
+times stay fixed (Rs changes) or the resolution stays fixed (t₂ moves); for As₂ also the
+tailing convention (constant leading half-width by default here, so that tailing visibly
+degrades Rs). Three presets set up the classic cases: peak broadening at fixed tR, peak 2
+tailing with the front fixed, and separation from Rs 0.6 to 2.0.
+
+* The interactive chart has ▶ Play / Pause and a frame slider. All frames share the same time
+  window, sampling and axes. Each frame shows the areas assigned to each peak, the dropline
+  (or skim), the individual profiles and a fading trail of the previous 8 frames; the lower
+  panel builds up Rs and the P1 bias against the animated variable. The split method can be
+  the dropline or a tangent / exponential skim.
+* **Create GIF** renders an animated GIF (900 × 560, 1200 × 746 or 700 × 436 px; loops; the
+  last frame is held 1.2 s; optional back-and-forth). **Create MP4** is offered when the
+  `ffmpeg` program is installed. The frame table (Rs, integration type, dropline, P1 %, bias)
+  downloads as CSV.
+* The interactive chart thins each curve to about 400 points to keep the page light; the GIF
+  and MP4 use every sample.
+
+**Tab 5, Method Development**: how much resolution is enough? Noise-free scans with the
 panel's widths, t₁, sampling interval and thresholds, integrated by the same engine.
 
 * Tolerance on peak 1: absolute (percentage points) or relative (% of the P1 amount).
@@ -137,12 +160,12 @@ panel's widths, t₁, sampling interval and thresholds, integrated by the same e
 * **Design-space map**: |P1 bias| over Rs × P1 area (log scale, 0.05–50 %) for one method and
   As₂, with the tolerance contour, the minimum-Rs line and the non-integrable region; CSV export.
 
-**Tab 5, Monte Carlo Simulation**: configure the run (default 1,000,000 chromatograms, seed
+**Tab 6, Monte Carlo Simulation**: configure the run (default 1,000,000 chromatograms, seed
 20261211) and execute it with a progress bar. You can then load saved runs and download the
 summary, by-resolution and by-symmetry tables, the traceability report, the configuration, the
 successful and rejected per-simulation CSVs, or a ZIP of everything.
 
-**Tab 6, Statistical Analysis**: filter by resolution range, peak 1 area range, peak 2
+**Tab 7, Statistical Analysis**: filter by resolution range, peak 1 area range, peak 2
 symmetry and integration type. Plots cover:
 
 * bias vs Rs;
@@ -158,7 +181,7 @@ Sample sizes are shown everywhere. Success rates (all simulations) are kept sepa
 statistics (integrated simulations only). **Open in Interactive Explorer** regenerates any
 single simulation on demand from the documented seed, so the 1,000,000 runs are never repeated.
 
-**Tab 7, Model & Methods**: equations and assumptions.
+**Tab 8, Model & Methods**: equations and assumptions.
 
 ## 4. Mathematical model
 
@@ -176,6 +199,13 @@ Area A = h·√(π/2)·(σL+σR)      FWHM W = √(2 ln2)·(σL+σR)
   b/a.
   As = 1.0 is symmetric, As < 1 is fronting, As > 1 is tailing. Range 0.7–1.4 means σR/σL from
   0.4 to 1.8.
+* **Tailing convention** (peak 2): with *constant FWHM* (default, and always in the Monte
+  Carlo) the entered FWHM is kept and As only moves width between the leading and trailing
+  side, so half-height Rs does not depend on As. With *constant leading half-width* the
+  leading SD is that of a Gaussian of the entered width, `σL = W/(2√(2 ln2))`, and
+  `σR = (2·As − 1)·σL`; the actual FWHM is `W·As`, and Rs (fixed retention times) falls as
+  tailing increases. Target-Rs mode then uses the actual FWHM, so t₂ moves to keep Rs. Areas
+  are exact in both conventions.
 * **Resolution** (half-height): `Rs = √(2 ln2)·(t2−t1)/(W1+W2) ≈ 1.1774·Δt/(W1+W2)`
   (Ph. Eur. rounds this to 1.18). For bi-Gaussian peaks it equals the tangent (USP) value.
   Target mode places `t2 = t1 + Rs·(W1+W2)/1.1774`.
@@ -309,9 +339,14 @@ For each case it checks the following, as independently of the implementation as
 * skims: area conservation, the skim never rises above the signal and touches it at the tangent
   point, identical to the dropline for baseline-resolved peaks;
 * p/v against an independent `find_peaks` evaluation, S/N recomputed independently;
-* the Rs scans against the single-chromatogram engine (all methods), and the minimum-Rs rule.
+* the Rs scans against the single-chromatogram engine (all methods), and the minimum-Rs rule;
+* tailing convention: measured FWHM₂ = entered FWHM (constant FWHM, Rs independent of As) or
+  FWHM × As with an unchanged leading σ (constant leading), Rs falling strictly with As, exact
+  area, Rs = target in target mode, and default results unchanged from v1.1;
+* animation: common time axis, each frame identical to a direct simulation, Rs × width scale
+  constant at fixed tR, Rs following an animated target, and the GIF / MP4 / Plotly frame counts.
 
-The current status is **273/273 checks passed** (`validation_report.txt`).
+The current status is **291/291 checks passed** (`validation_report.txt`).
 
 ## 9. Assumptions and limitations
 
