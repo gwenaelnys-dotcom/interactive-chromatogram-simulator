@@ -215,6 +215,7 @@ def results_table(params: ChromatogramParameters, integ: IntegrationResult,
         ("Input", "Peak 1 symmetry (As)", params.symmetry1, "-"),
         ("Input", "Peak 2 symmetry (As)", params.symmetry2, "-"),
         ("Input", "Tailing convention", params.tailing_mode, ""),
+        ("Input", "Peak 1 FWHM (model, after tailing convention)", params.fwhm1_actual, "min"),
         ("Input", "Peak 2 FWHM (model, after tailing convention)", params.fwhm2_actual, "min"),
         ("Input", "Retention mode", params.rt_mode, ""),
         ("Input", "Target resolution", params.target_resolution if params.rt_mode == "target_resolution" else np.nan, "-"),
@@ -445,3 +446,103 @@ def suitability_table(integ: IntegrationResult, chrom: Chromatogram, rs: float) 
          "same shape as peak 2"),
     ]
     return pd.DataFrame(rows, columns=["Indicator", "Value", "Basis"])
+
+
+# ---------------------------------------------------------------------------
+# Plain-language explanation of a result (teaching aid)
+# ---------------------------------------------------------------------------
+def _pp(x, nd=2):
+    return f"{x:+.{nd}f} pp" if abs(x) >= 10 ** (-nd) else f"{x:+.2g} pp"
+
+
+def explain_result(r, skim=None, auto_drop_time=None) -> list:
+    """Sentences (Markdown) that explain the current result in plain words.
+
+    ``r`` is a SimulationResult (possibly carrying a manual dropline), ``skim``
+    an optional SkimResult that is the split shown, ``auto_drop_time`` the
+    integrator's dropline when a manual one is shown.  Purely descriptive: every
+    number comes from the result itself."""
+    p, ig, b = r.params, r.integ, r.balance
+    rs = r.actual_rs
+    out = []
+    a1, a2 = p.p1_area_pct, 100.0 - p.p1_area_pct
+    small = 1 if a1 < a2 else 2
+    # 1. separation
+    if np.isfinite(rs):
+        if rs >= 1.495:
+            sep = (f"**Separation.** Rs = {rs:.2f}: well separated. For two Gaussian peaks of similar size, "
+                   "Rs ≥ 1.5 means the signal practically returns to the baseline between them.")
+        elif rs >= 0.995:
+            sep = (f"**Separation.** Rs = {rs:.2f}: the peaks overlap partly; the signal does not return to "
+                   "the baseline between them.")
+        else:
+            sep = f"**Separation.** Rs = {rs:.2f}: the peaks overlap strongly."
+        if min(a1, a2) < 15 and 0 < min(a1, a2):
+            sep += (f" The peaks differ in size (P1 {a1:.3g} %, P2 {a2:.3g} %): the flank of the large peak "
+                    f"weighs heavily against the small one, so the same Rs causes a larger error for the "
+                    f"smaller peak.")
+        out.append(sep)
+    # 2. how the boundary was found
+    from integration_engine import STATUS_VALLEY, STATUS_SHOULDER, STATUS_MANUAL, METHOD_LABELS
+    if ig.status == STATUS_MANUAL:
+        auto = (f" (the integrator would put it at {auto_drop_time:.3f} min)"
+                if auto_drop_time is not None and np.isfinite(auto_drop_time) else "")
+        out.append(f"**Boundary.** You placed the dropline at {ig.drop_time:.3f} min{auto}. Baseline and "
+                   "integration limits are the integrator's.")
+    elif ig.status == STATUS_VALLEY:
+        out.append(f"**Boundary.** The summed signal has a valley (a local minimum) at {ig.drop_time:.3f} min; "
+                   "the integrator drops a perpendicular line there.")
+    elif ig.status == STATUS_SHOULDER:
+        out.append(f"**Boundary.** There is no valley: the smaller peak only shows as a shoulder. The integrator "
+                   f"uses the shoulder point found from the slope (first derivative) at {ig.drop_time:.3f} min. "
+                   "Shoulder splits are much less accurate than valley splits.")
+    else:
+        out.append("**Boundary.** The integrator found neither a valley nor a usable shoulder, so it reports no "
+                   f"split at all. {ig.explanation}")
+        return out
+    # 3. where the area goes
+    if skim is not None:
+        meth = METHOD_LABELS[skim.method].lower()
+        bias = skim.pct1 - b.theo_pct1
+        out.append(f"**Split.** A {meth} cuts the smaller peak (peak {skim.rider}) off the larger one along a "
+                   f"{'straight line' if 'tangent' in meth else 'exponential curve'} that follows the larger "
+                   f"peak's flank. Peak 1 is reported at {skim.pct1:.2f} % instead of {b.theo_pct1:.3g} %: "
+                   f"bias {_pp(bias)}.")
+    else:
+        lost, gained = b.pct_of_total(b.lost1), b.pct_of_total(b.gained1)
+        out.append(f"**Where the area goes.** Peak 1's tail beyond the dropline ({lost:.3f} % of the total area) "
+                   f"is counted as peak 2, and peak 2's front before the dropline ({gained:.3f} %) is counted as "
+                   "peak 1.")
+        if abs(b.bias1) < 0.005:
+            out.append(f"**Result.** The two transfers cancel or are negligible: peak 1 is reported at "
+                       f"{b.int_pct1:.2f} % for {b.theo_pct1:.3g} % (bias {_pp(b.bias1, 3)}).")
+        else:
+            rel = 100.0 * b.bias1 / b.theo_pct1 if b.theo_pct1 > 0 else np.nan
+            word = "underestimated" if b.bias1 < 0 else "overestimated"
+            out.append(f"**Result.** Peak 1 is reported at {b.int_pct1:.2f} % instead of {b.theo_pct1:.3g} %: "
+                       f"bias {_pp(b.bias1)}, i.e. {abs(rel):.1f} % of its own area; peak 1 is {word} and "
+                       f"peak 2 is {'overestimated' if b.bias1 < 0 else 'underestimated'} by the same amount.")
+    # 4. why
+    why = []
+    if p.symmetry1 > 1.02:
+        why.append(f"peak 1 tails (As₁ {p.symmetry1:.2f}) towards peak 2, so more of it lies behind the boundary")
+    elif p.symmetry1 < 0.98:
+        why.append(f"peak 1 fronts (As₁ {p.symmetry1:.2f}): its side facing peak 2 is steep, so it loses less")
+    if p.symmetry2 < 0.98:
+        why.append(f"peak 2 fronts (As₂ {p.symmetry2:.2f}) towards peak 1, so more of it lies before the boundary")
+    elif p.symmetry2 > 1.02:
+        why.append(f"peak 2 tails (As₂ {p.symmetry2:.2f}) away from peak 1; its front is steep, so it gives "
+                   "little area to peak 1")
+    if ig.status == STATUS_VALLEY and skim is None and 0 < min(a1, a2):
+        bsmall = b.bias1 if small == 1 else -b.bias1
+        if bsmall < -0.005:
+            why.append(f"the valley of the summed signal is pulled towards the smaller peak (peak {small}), "
+                       "so the dropline cuts it short")
+    if why:
+        txt = "; ".join(why)
+        out.append("**Why.** " + txt[0].upper() + txt[1:] + ".")
+    if np.isfinite(r.zero_bias_time) and skim is None:
+        out.append(f"**Reference.** An unbiased split would need the boundary at {r.zero_bias_time:.3f} min "
+                   f"({ig.drop_time - r.zero_bias_time:+.3f} min from the one used). An integrator cannot know "
+                   "this: it only sees the summed signal, not the individual peaks.")
+    return out

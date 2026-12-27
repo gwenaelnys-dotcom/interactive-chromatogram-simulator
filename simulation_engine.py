@@ -47,7 +47,7 @@ from analysis_engine import (AreaBalance, compute_area_balance, batch_area_balan
                              results_table, manual_balance)
 
 DEFAULT_MC_SEED = 20261211
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 BIAS_CONVENTION = "integrated - theoretical"     # sign of every % area bias (pp)
 _BIAS_COLS = ("bias1", "bias2", "transfer_bias_pp")
 
@@ -232,8 +232,8 @@ SPLIT_LABELS = {SPLIT_AUTO: "Automatic dropline", SPLIT_MANUAL: "Manual dropline
 
 def scenario_auto_name(params: ChromatogramParameters, split: str = SPLIT_AUTO, manual_time=None) -> str:
     rs = params.nominal_resolution()
-    name = (f"P1 {params.p1_area_pct:g} % · As₂ {params.symmetry2:g} · Rs {rs:.2f} · "
-            f"FWHM {params.fwhm1:g}/{params.fwhm2:g}")
+    name = (f"P1 {params.p1_area_pct:g} % · " + (f"As₁ {params.symmetry1:g} · " if params.symmetry1 != 1 else "")
+            + f"As₂ {params.symmetry2:g} · Rs {rs:.2f} · FWHM {params.fwhm1:g}/{params.fwhm2:g}")
     if split == SPLIT_MANUAL and manual_time is not None:
         name += f" · manual {manual_time:.3f}"
     elif split in (METHOD_TANGENT, METHOD_EXPONENTIAL):
@@ -282,13 +282,13 @@ def scenario_row(rec: dict, r: SimulationResult, skim=None) -> dict:
             "Integration": r.integ.status_label, "P1 theo (%)": b.theo_pct1, "P1 int (%)": pct1,
             "P2 theo (%)": b.theo_pct2, "P2 int (%)": 100.0 - pct1 if ok else np.nan,
             "P1 bias (pp)": pct1 - b.theo_pct1 if ok else np.nan, "Actual Rs": r.actual_rs,
-            "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₂": r.params.symmetry2,
+            "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₁": r.params.symmetry1, "As₂": r.params.symmetry2,
             "Dropline (min)": (r.integ.drop_time if (r.integ.integrable and skim is None) else np.nan),
             "P1→P2 (%)": b.pct_of_total(b.lost1) if skim is None else np.nan,
             "P2→P1 (%)": b.pct_of_total(b.gained1) if skim is None else np.nan}
 
 
-_DIFF_FIELDS = [("p1_area_pct", "P1 area (%)"), ("symmetry2", "As₂"), ("tailing_mode", "Tailing convention"),
+_DIFF_FIELDS = [("p1_area_pct", "P1 area (%)"), ("symmetry1", "As₁"), ("symmetry2", "As₂"), ("tailing_mode", "Tailing convention"),
                 ("fwhm1", "FWHM₁ (min)"), ("fwhm2", "FWHM₂ (min)"), ("t1", "t₁ (min)"),
                 ("rt_mode", "Retention mode"), ("target_resolution", "Target Rs"), ("t2", "t₂ (min, fixed mode)"),
                 ("dt", "Sampling interval (min)"), ("baseline_offset", "Baseline offset"),
@@ -399,6 +399,7 @@ ANIM_VARIABLES = {
     "fwhm1": ("Peak 1 FWHM", "min"),
     "fwhm2": ("Peak 2 FWHM", "min"),
     "symmetry2": ("Peak 2 symmetry As₂", ""),
+    "symmetry1": ("Peak 1 symmetry As₁", ""),
     "target_resolution": ("Target resolution Rs", ""),
     "t2": ("Retention time t₂", "min"),
     "p1_area_pct": ("Peak 1 theoretical area", "%"),
@@ -438,7 +439,7 @@ def animation_parameters(base: ChromatogramParameters, variable: str, value: flo
     p = base.copy()
     if tailing_mode is not None:
         p.tailing_mode = tailing_mode
-    if rt_mode is not None and variable in ("width_scale", "fwhm1", "fwhm2", "symmetry2"):
+    if rt_mode is not None and variable in ("width_scale", "fwhm1", "fwhm2", "symmetry2", "symmetry1"):
         if rt_mode == RT_MODE_FIXED:
             p.rt_mode, p.t2 = RT_MODE_FIXED, base.effective_t2()
         else:
@@ -452,6 +453,8 @@ def animation_parameters(base: ChromatogramParameters, variable: str, value: flo
         p.fwhm2 = v
     elif variable == "symmetry2":
         p.symmetry2 = v
+    elif variable == "symmetry1":
+        p.symmetry1 = v
     elif variable == "target_resolution":
         p.rt_mode, p.target_resolution = RT_MODE_TARGET, v
     elif variable == "t2":
@@ -477,7 +480,7 @@ def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings
         probs = p.validate()
         if probs:
             raise ValueError(f"{ANIM_VARIABLES[variable][0]} = {v:g}: " + " ".join(probs))
-    min_fw = min(min(p.fwhm1, p.fwhm2_actual) for p in plist)
+    min_fw = min(min(p.fwhm1_actual, p.fwhm2_actual) for p in plist)
     dt = min(base.dt, min_fw / 25.0)
     if base.auto_range:
         wins = [p.window() for p in plist]
@@ -497,15 +500,15 @@ def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings
             pct1 = split.pct1
         results.append(r)
         splits.append(split)
-        rows.append({"value": v, "fwhm1": p.fwhm1, "fwhm2_entered": p.fwhm2, "fwhm2_actual": p.fwhm2_actual,
-                     "symmetry2": p.symmetry2, "t2": p.effective_t2(), "nominal_rs": p.nominal_resolution(),
+        rows.append({"value": v, "fwhm1": p.fwhm1, "fwhm1_actual": p.fwhm1_actual, "fwhm2_entered": p.fwhm2,
+                     "fwhm2_actual": p.fwhm2_actual, "symmetry1": p.symmetry1, "symmetry2": p.symmetry2, "t2": p.effective_t2(), "nominal_rs": p.nominal_resolution(),
                      "actual_rs": r.actual_rs, "integration_type": r.integ.status_label,
                      "drop_time": r.integ.drop_time if r.integ.integrable else np.nan,
                      "theo_pct1": r.balance.theo_pct1, "int_pct1": pct1,
                      "bias1": pct1 - r.balance.theo_pct1 if np.isfinite(pct1) else np.nan})
     tab = pd.DataFrame(rows)
     # display window: the peak cluster of every frame
-    fws = [max(r.params.fwhm1, r.params.fwhm2_actual) for r in results]
+    fws = [max(r.params.fwhm1_actual, r.params.fwhm2_actual) for r in results]
     x0 = min(min(r.params.t1, r.params.effective_t2()) - 3.5 * f for r, f in zip(results, fws))
     x1 = max(max(r.params.t1, r.params.effective_t2()) + 5.0 * f for r, f in zip(results, fws))
     x0, x1 = max(x0, lo), min(x1, hi)
@@ -513,6 +516,144 @@ def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings
     y_max = max(float(np.max(r.chrom.signal)) for r in results) - off
     y_minor = 1.6 * max(min(r.chrom.peak1.height, r.chrom.peak2.height) for r in results)
     return AnimationFrames(variable, values, results, splits, method, tab, (x0, x1), y_max, y_minor)
+
+
+# ---------------------------------------------------------------------------
+# Teaching helpers: swap peaks, sensitivity curve, two-variable map, share token
+# ---------------------------------------------------------------------------
+def swap_peaks(p: ChromatogramParameters) -> ChromatogramParameters:
+    """Exchange the two peaks' area, width and symmetry; retention times stay.
+
+    The first-eluting peak takes the second peak's properties and vice versa,
+    e.g. turn 'small impurity before a large peak' into 'large peak before a
+    small impurity'.  Swapping twice gives the original parameters."""
+    return p.copy(p1_area_pct=100.0 - p.p1_area_pct, fwhm1=p.fwhm2, fwhm2=p.fwhm1,
+                  symmetry1=p.symmetry2, symmetry2=p.symmetry1)
+
+
+SENS_VARIABLES = ("target_resolution", "p1_area_pct", "symmetry2", "symmetry1", "width_scale", "fwhm1", "fwhm2")
+
+
+def sensitivity_table(base: ChromatogramParameters, settings: IntegrationSettings, variable: str, values,
+                      rt_mode: Optional[str] = None, method: str = METHOD_DROPLINE) -> pd.DataFrame:
+    """Integrated % and bias of peak 1 and actual Rs while one variable changes.
+
+    Each point is an ordinary single chromatogram (own automatic window), so a
+    point equals what the explorer shows for those parameters."""
+    rows = []
+    for v in np.asarray(values, dtype=float):
+        p = animation_parameters(base, variable, v, rt_mode)
+        if p.validate():
+            continue
+        r = simulate(p, settings)
+        pct = r.balance.int_pct1 if r.integ.integrable else np.nan
+        if method != METHOD_DROPLINE and r.integ.integrable:
+            pct = skim_from_integration(r.chrom.t, r.integ, method).pct1
+        rows.append({"value": float(v), "actual_rs": r.actual_rs, "status_code": int(r.integ.status),
+                     "integration_type": r.integ.status_label, "theo_pct1": r.balance.theo_pct1,
+                     "int_pct1": pct, "bias1": pct - r.balance.theo_pct1 if np.isfinite(pct) else np.nan,
+                     "drop_time": r.integ.drop_time if r.integ.integrable else np.nan})
+    return pd.DataFrame(rows)
+
+
+GRID_VARIABLES = {
+    "resolution": ("Resolution Rs", ""),
+    "p1_area_pct": ("Peak 1 area", "%"),
+    "symmetry2": ("Peak 2 symmetry As₂", ""),
+    "symmetry1": ("Peak 1 symmetry As₁", ""),
+    "width_ratio": ("Width ratio FWHM₂/FWHM₁", ""),
+}
+
+
+def grid_scan(base: ChromatogramParameters, settings: IntegrationSettings, xvar: str, xvals, yvar: str, yvals,
+              method: str = METHOD_DROPLINE, chunk: int = 300) -> pd.DataFrame:
+    """Integrate a grid of two variables; everything else from ``base``.
+
+    Resolution is held at the base (nominal) value unless it is one of the two
+    variables (peak 2 is placed for that Rs); widths follow the base tailing
+    convention.  Noise-free, flat baseline (as the other scans).  Returns one
+    row per grid point with x, y, integration type, integrated % and bias of P1."""
+    if xvar == yvar:
+        raise ValueError("Choose two different variables.")
+    X, Y = np.meshgrid(np.asarray(xvals, float), np.asarray(yvals, float))
+    n = X.size
+    cols = {k: np.full(n, np.nan) for k in GRID_VARIABLES}
+    cols["resolution"][:] = base.nominal_resolution()
+    cols["p1_area_pct"][:] = base.p1_area_pct
+    cols["symmetry2"][:] = base.symmetry2
+    cols["symmetry1"][:] = base.symmetry1
+    cols["width_ratio"][:] = base.fwhm2 / base.fwhm1
+    cols[xvar] = X.ravel()
+    cols[yvar] = Y.ravel()
+    area, rs, s1, s2 = cols["p1_area_pct"], cols["resolution"], cols["symmetry1"], cols["symmetry2"]
+    f1n = np.full(n, base.fwhm1)
+    f2n = base.fwhm1 * cols["width_ratio"]
+    f1 = effective_fwhm(f1n, s1, base.tailing_mode)
+    f2 = effective_fwhm(f2n, s2, base.tailing_mode)
+    t2 = base.t1 + separation_for_resolution(rs, f1, f2)
+    fmax = float(max(f1.max(), f2.max()))
+    dt = min(base.dt, float(min(f1.min(), f2.min())) / 20.0)
+    t = time_axis(base.t1 - 10 * fmax, float(t2.max()) + 12 * fmax, dt)
+    T1 = base.total_area * area / 100.0
+    T2 = base.total_area - T1
+    pct = np.full(n, np.nan)
+    status = np.zeros(n, dtype=int)
+    for a in range(0, n, chunk):
+        sl = slice(a, min(a + chunk, n))
+        P1, P2 = generate_batch(t, base.t1, f1[sl], T1[sl], s1[sl], t2[sl], f2[sl], T2[sl], s2[sl])
+        res = integrate_batch(t, P1 + P2, settings, return_diagnostics=True)
+        status[sl] = res["status"]
+        ok = res["status"] != STATUS_NON_INTEGRABLE
+        with np.errstate(divide="ignore", invalid="ignore"):
+            pdrop = 100.0 * res["area1"] / (res["area1"] + res["area2"])
+        if method == METHOD_DROPLINE:
+            pct[sl] = np.where(ok, pdrop, np.nan)
+        else:
+            vals = np.full(ok.size, np.nan)
+            for i in np.flatnonzero(ok):
+                vals[i] = skim_split(t, res["corrected"][i], res["smoothed"][i], res["start_idx"][i],
+                                     res["end_idx"][i], res["drop_idx"][i], res["main_apex_idx"][i],
+                                     res["second_idx"][i], method, eps=float(res["thr_lim"][i])).pct1
+            pct[sl] = vals
+    return pd.DataFrame({"x": X.ravel(), "y": Y.ravel(), "xvar": xvar, "yvar": yvar, "method": method,
+                         "p1_area_pct": area, "resolution": rs, "symmetry1": s1, "symmetry2": s2,
+                         "width_ratio": cols["width_ratio"], "status_code": status,
+                         "integration_type": [STATUS_LABELS[int(c)] for c in status],
+                         "int_pct1": pct, "bias1": pct - area})
+
+
+def state_token(rec: dict) -> str:
+    """Compact URL-safe token of a scenario record (only values that differ from the defaults)."""
+    import base64
+    import zlib
+    dp = ChromatogramParameters().to_dict()
+    ds = IntegrationSettings().to_dict()
+    d = {"p": {k: v for k, v in rec["params"].items() if dp.get(k) != v},
+         "s": {k: v for k, v in rec.get("settings", {}).items() if ds.get(k) != v}}
+    if rec.get("split", SPLIT_AUTO) != SPLIT_AUTO:
+        d["m"] = rec["split"]
+    if rec.get("manual_time") is not None:
+        d["t"] = round(float(rec["manual_time"]), 6)
+    raw = json.dumps(d, separators=(",", ":"), default=str).encode()
+    return base64.urlsafe_b64encode(zlib.compress(raw, 9)).decode().rstrip("=")
+
+
+def token_to_record(token: str) -> dict:
+    """Inverse of :func:`state_token`; validated like a scenario file (ValueError if invalid)."""
+    import base64
+    import zlib
+    try:
+        raw = zlib.decompress(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+        d = json.loads(raw)
+    except Exception as exc:
+        raise ValueError(f"The link does not contain valid parameters ({exc}).")
+    p = ChromatogramParameters().to_dict()
+    p.update(d.get("p", {}))
+    s = IntegrationSettings().to_dict()
+    s.update(d.get("s", {}))
+    rec = {"name": "Shared link", "params": p, "settings": s, "split": d.get("m", SPLIT_AUTO),
+           "manual_time": d.get("t")}
+    return scenarios_from_json(scenarios_to_json([rec]))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -525,8 +666,8 @@ def scan_grid_axis(base: ChromatogramParameters, rs_max: float, margin_fwhm: flo
                    sym_max: float = 1.0):
     """Common time axis for a scan (sampling interval of the explorer)."""
     f2 = max(base.fwhm2, base.fwhm2_actual, float(effective_fwhm(base.fwhm2, sym_max, base.tailing_mode)))
-    fw = max(base.fwhm1, f2)
-    dmax = float(separation_for_resolution(rs_max, base.fwhm1, f2))
+    fw = max(base.fwhm1_actual, f2)
+    dmax = float(separation_for_resolution(rs_max, base.fwhm1_actual, f2))
     return time_axis(base.t1 - margin_fwhm * fw, base.t1 + dmax + margin_fwhm * fw, base.dt)
 
 
@@ -546,12 +687,13 @@ def scan(base: ChromatogramParameters, settings: IntegrationSettings, rs_values,
     T1 = base.total_area * area / 100.0
     T2 = base.total_area - T1
     f2 = effective_fwhm(base.fwhm2, sym, base.tailing_mode)      # actual FWHM of peak 2 per row
-    t2 = base.t1 + separation_for_resolution(rs, base.fwhm1, f2)
+    f1 = base.fwhm1_actual
+    t2 = base.t1 + separation_for_resolution(rs, f1, f2)
     out = {m: np.full(area.size, np.nan) for m in methods}
     status = np.zeros(area.size, dtype=int)
     for a in range(0, area.size, chunk):
         sl = slice(a, min(a + chunk, area.size))
-        P1, P2 = generate_batch(t, base.t1, base.fwhm1, T1[sl], base.symmetry1, t2[sl], f2[sl], T2[sl],
+        P1, P2 = generate_batch(t, base.t1, f1, T1[sl], base.symmetry1, t2[sl], f2[sl], T2[sl],
                                 sym[sl])
         res = integrate_batch(t, P1 + P2, settings, return_diagnostics=True)
         status[sl] = res["status"]
@@ -916,8 +1058,8 @@ MODEL_TEXT = """MODEL AND ASSUMPTIONS
 - Width parameter: FWHM W = sqrt(2 ln 2) (sL + sR). Area A = h sqrt(pi/2) (sL + sR).
 - Symmetry parameter: Ph. Eur. 2.2.46 symmetry factor As = W0.05/(2d) = (sL + sR)/(2 sL),
   i.e. sR/sL = 2 As - 1 (= asymmetry factor b/a). As = 1 symmetric, < 1 fronting, > 1 tailing.
-- Peak 1: Gaussian (As = 1.0). Peak 2 area = 100 % - peak 1 area.
-- Tailing convention (peak 2): constant FWHM (default; Monte Carlo always) keeps the entered FWHM, so Rs
+- Both peaks may be asymmetric (As1, As2; the Monte Carlo keeps As1 = 1). Peak 2 area = 100 % - peak 1 area.
+- Tailing convention (both peaks): constant FWHM (default; Monte Carlo always) keeps the entered FWHM, so Rs
   does not depend on As; constant leading half-width keeps sL = W/(2 sqrt(2 ln 2)), sR = (2 As - 1) sL,
   actual FWHM = W As, so Rs falls with tailing at fixed retention times.
 - Resolution: Rs = sqrt(2 ln 2) (t2 - t1)/(W1 + W2) = 1.1774 dt/(W1 + W2) (half-height definition;

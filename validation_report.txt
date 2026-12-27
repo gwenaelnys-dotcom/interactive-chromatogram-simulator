@@ -1,6 +1,6 @@
 ==============================================================================
 SCIENTIFIC VALIDATION REPORT - Chromatogram Simulator and Integration Explorer
-Created (UTC): 2026-12-27T07:33:18+00:00
+Created (UTC): 2026-12-27T08:55:28+00:00
 Software: python 3.13.18, numpy 2.5.3, scipy 1.18.1, pandas 3.0.5, platform Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39, streamlit 1.68.0, plotly 7.2.0
 ==============================================================================
 
@@ -396,6 +396,32 @@ Case: bias sign convention (integrated − theoretical)
   [PASS] Dropline moved into peak 2: P1 bias > 0 (overestimated)  (bias +1.6165 pp)
   [PASS] A peak 1 reported at 9 % instead of 10 % has a bias of −1 pp  (P1 9.000000 % → bias -1.000000 pp)
   [PASS] Monte Carlo engine uses the same convention (bias1 = int % − theo %)
+
+Case: teaching features (v1.4)
+  [PASS] Peak 1 asymmetry (As₁ 0.7–2.5): area exact, FWHM₁ kept (constant FWHM)  (area 1.2e-16, FWHM 6.5e-07)
+  [PASS] Peak 1 asymmetry, constant leading: FWHM₁ = FWHM × As₁ and target Rs reached  (max 4.1e-07)
+  [PASS] A tailing peak 1 (As₁ 1.6) loses more area to peak 2 than a Gaussian one at the same Rs  (lost 1.153 % vs 0.327 %)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: Peak 1 generated area (window) = analytical  (rel. err 0.0e+00)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: Peak 2 generated area (window) = analytical  (rel. err 0.0e+00)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: actual Rs (half-height & tangent) = nominal  (nominal 1.2000, half-height 1.20000, tangent 1.20002)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: I1 + I2 = cluster area  (|diff| 0.0e+00)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: integrated areas = exact erf integrals  (dI1 -7.54e-06, dI2 1.50e-06 mAU·min)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: area lost by P1 = area gained by P2 (exact erf)  (lost1 1.152820, gained2 1.152820, exact 1.152534)
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: bias = integrated % − theoretical %; bias1 = −bias2
+  [PASS] As₁ 1.6, P1 10 %, Rs 1.2: positive net transfer P1→P2 gives negative P1 bias (underestimation)  (net transfer +0.9861, bias1 -0.9865 pp)
+  [PASS] Swap peaks twice returns the original parameters
+  [PASS] Swap: the first peak takes the second peak's area, width and symmetry (and vice versa)
+  [PASS] Swap at fixed Rs keeps the resolution  (Rs 1.3000 → 1.3000)
+  [PASS] Sensitivity curve: each point equals a direct simulation  (max |Δ| 0.0e+00 pp)
+  [PASS] Sensitivity curve: |P1 bias| decreases as Rs increases (valley region, P1 5 %)  (0.0838 → 0.0186 → 0.00409 → 0.0013 → 0.000848 → 0.000785 → 0.000778)
+  [PASS] Sensitivity curve with a skim equals the explorer's skim
+  [PASS] Two-variable map (Rs × As₁): every cell equals a direct simulation (incl. integrability)  (max |Δ| 0.0e+00 pp (map uses a common time axis))
+  [PASS] Two-variable map (P1 % × width ratio, exponential skim) equals the explorer  (|Δ| 4.1e-14 pp)
+  [PASS] Share link: parameters, thresholds, split and manual dropline survive the round trip  (token length 183)
+  [PASS] Share link: an invalid link is rejected with a readable error
+  [PASS] Plain-language explanation states the integration type, the bias value and its sign correctly
+  [PASS] Animation 'fit each frame': y range follows the tallest point of every frame
+  [PASS] Animation 'fixed': one y range for all frames
 
 ==============================================================================
 RESULT: ALL CHECKS PASSED

@@ -49,9 +49,11 @@ For the bi-Gaussian model this ratio is independent of the height fraction::
 The model requires ``As > 0.5`` (``sR > 0``).  The equivalent *asymmetry
 factor* at 10 % height (``b/a``) equals ``sR/sL = 2 As - 1``.
 
-Tailing convention (how As2 changes the width of peak 2)
---------------------------------------------------------
-Two conventions are available for peak 2 (``ChromatogramParameters.tailing_mode``):
+Tailing convention (how As changes the width of a peak)
+-------------------------------------------------------
+Both peaks can be asymmetric (``symmetry1``, ``symmetry2``; peak 1 defaults to a
+Gaussian, As = 1).  Two conventions apply to both peaks
+(``ChromatogramParameters.tailing_mode``):
 
 * ``constant_fwhm`` (default, used by the Monte Carlo): the FWHM entered by
   the user is kept, and As only redistributes it between the leading and
@@ -229,24 +231,29 @@ class ChromatogramParameters:
         return 100.0 - self.p1_area_pct
 
     @property
+    def fwhm1_actual(self) -> float:
+        """Actual FWHM of peak 1 (differs from ``fwhm1`` in the constant-leading convention)."""
+        return float(effective_fwhm(self.fwhm1, self.symmetry1, self.tailing_mode))
+
+    @property
     def fwhm2_actual(self) -> float:
         """Actual FWHM of peak 2 (differs from ``fwhm2`` in the constant-leading convention)."""
         return float(effective_fwhm(self.fwhm2, self.symmetry2, self.tailing_mode))
 
     def effective_t2(self) -> float:
         if self.rt_mode == RT_MODE_TARGET:
-            return float(self.t1 + separation_for_resolution(self.target_resolution, self.fwhm1,
+            return float(self.t1 + separation_for_resolution(self.target_resolution, self.fwhm1_actual,
                                                              self.fwhm2_actual))
         return float(self.t2)
 
     def nominal_resolution(self) -> float:
         """Resolution implied by the parameters (exact for the model)."""
-        return float(resolution_from_times(self.t1, self.fwhm1, self.effective_t2(), self.fwhm2_actual))
+        return float(resolution_from_times(self.t1, self.fwhm1_actual, self.effective_t2(), self.fwhm2_actual))
 
     def peaks(self):
         a1 = self.total_area * self.p1_area_pct / 100.0
         a2 = self.total_area - a1
-        p1 = PeakSpec("Peak 1", self.t1, self.fwhm1, a1, self.symmetry1)
+        p1 = PeakSpec("Peak 1", self.t1, self.fwhm1_actual, a1, self.symmetry1)
         p2 = PeakSpec("Peak 2", self.effective_t2(), self.fwhm2_actual, a2, self.symmetry2)
         return p1, p2
 
@@ -254,7 +261,7 @@ class ChromatogramParameters:
         if not self.auto_range:
             return float(self.t_start), float(self.t_end)
         t2 = self.effective_t2()
-        fw = max(self.fwhm1, self.fwhm2_actual)
+        fw = max(self.fwhm1_actual, self.fwhm2_actual)
         lo = min(self.t1, t2) - self.range_margin_fwhm * fw
         hi = max(self.t1, t2) + self.range_margin_fwhm * fw
         return float(lo), float(hi)
@@ -268,6 +275,8 @@ class ChromatogramParameters:
             problems.append("Peak widths must be positive.")
         if not MIN_SYMMETRY <= self.symmetry2 <= MAX_SYMMETRY:
             problems.append(f"Peak 2 symmetry must lie in [{MIN_SYMMETRY}, {MAX_SYMMETRY}].")
+        if not MIN_SYMMETRY <= self.symmetry1 <= MAX_SYMMETRY:
+            problems.append(f"Peak 1 symmetry must lie in [{MIN_SYMMETRY}, {MAX_SYMMETRY}].")
         if self.tailing_mode not in TAILING_LABELS:
             problems.append(f"Unknown tailing convention '{self.tailing_mode}'.")
         if self.effective_t2() <= self.t1:

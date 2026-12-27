@@ -35,165 +35,151 @@ python simulation_engine.py --n 1000000 --seed 20261211 --out mc_results/my_run 
 
 | File | Purpose |
 |---|---|
-| `app.py` | Streamlit user interface (8 tabs + parameter panel) |
+| `app.py` | Streamlit user interface (8 tabs, teaching/full mode, parameter panel) |
 | `chromatogram_engine.py` | Bi-Gaussian peak model, parameters, resolution, profile measurements |
 | `integration_engine.py` | Signal-only valley/shoulder detection and perpendicular-dropline integration (vectorised; one engine for the explorer and the Monte Carlo); tangent and exponential skims |
 | `analysis_engine.py` | Area balance, gain/loss decomposition, bias, transfer matrix, overlap; manual dropline, bias vs dropline position, peak-to-valley ratio, S/N |
 | `simulation_engine.py` | Single simulation, 27 scenarios, width sweeps, method comparison, Rs × area × As₂ scans and minimum-Rs search, batched Monte Carlo, traceability reports, CLI |
 | `visualization.py` | Plotly figures and matplotlib PNG export |
 | `validation.py` | Validation suite for section 14 of the specification |
-| `validation_report.txt` | Output of the last validation run (303 checks, all passed) |
+| `validation_report.txt` | Output of the last validation run (328 checks, all passed) |
 | `examples/` | Example exports: PNG (dropline and tangent skim), chromatogram CSV, results CSV, traceability report, minimum-Rs requirement table |
 | `mc_results/run_reference_n1000000_seed20261211/` | Summary, configuration and traceability report of the reference Monte Carlo run of 1,000,000 chromatograms (the per-simulation CSVs are not in the repository; see section 7) |
 
 ## 3. Using the application
 
-**Parameter panel (sidebar)**: drives tabs 1–5. All changes recompute the chromatogram and
-integration immediately.
+The app is built for teaching: it shows how resolution, peak size, width and shape decide how
+much area the integrator moves from one peak to the other.
 
-* Peak 1: theoretical % area (slider + exact field), t₁; Gaussian (As = 1.0, fixed).
-* Peak 2: % area = 100 − peak 1; symmetry factor As₂ from 0.7 to 1.4 in steps of 0.1, and the
-  **tailing convention** (see section 4): *Constant FWHM* (default; As only redistributes the
-  entered width) or *Constant leading half-width* (the front is kept, only the tail grows, the
-  actual FWHM₂ becomes FWHM₂ × As₂ and Rs falls with tailing).
-* Peak widths (FWHM, 0.02–0.50 min, step 0.001): a **width link** sets how the two sliders
-  interact. *Independent*: each slider moves one peak. *Equal*: both peaks always share one
-  width. *Locked ratio*: moving either slider scales both and keeps FWHM₂/FWHM₁. The
-  **× 0.8 / × 0.9 / × 1.1 / × 1.25** buttons scale both widths at once. In target-resolution
-  mode t₂ follows the widths so Rs is kept; with fixed retention times Rs changes.
-* Retention and resolution: either set a **target Rs** (t₂ is computed; presets 0.5, 0.8, 1.0,
-  1.2, 1.5 and 2.0) or set **fixed retention times** (Rs is computed). Switching modes keeps
-  the chromatogram continuous.
-* Acquisition: total area, sampling interval, automatic or manual time window, baseline
-  offset (default 0), optional Gaussian noise (off by default) with a seed.
-* Integration thresholds (advanced): every detection criterion is editable and is recorded in
-  the reports.
-* **◀ Scenario / Scenario ▶** steps through the 27 predefined scenarios; **Reset parameters**
-  restores the defaults.
+**Teaching / Full mode** (top of the sidebar). *Teaching* (default) shows the controls and tabs
+needed to explore the relationships. *Full* adds the integration thresholds, sampling interval,
+time window, total area, noise seed, the derivative diagnostics and measurement tables, and the
+Monte Carlo and Statistics tabs. Values entered in Full mode are kept when you switch back.
 
-**Tab 1, Interactive Explorer**: a large Plotly chromatogram showing the peak 1 and peak 2
-theoretical profiles, the combined signal, the integration baseline, the detected maxima, the
-valley or shoulder point, the dashed dropline, and the integrated areas. Hatching shows the
-**P1 signal assigned to P2** (lost by P1) and the **P2 signal assigned to P1** (gained by
-P1).
-Layers can be toggled with the pills or the legend. Zoom presets are: peak cluster, dropline
-region, minor-peak detail (y × 10) and full window. "Keep my zoom" keeps your zoom/pan when
-parameters change.
+**Toolbar** (next to the title):
+
+* **↶ / ↷**: undo and redo parameter changes (the last 60 steps, including the split method and
+  manual dropline).
+* **🔗**: a link that reopens the app with exactly these parameters, thresholds and split
+  method. The address bar is kept up to date, so the current link can also be copied from it
+  or bookmarked.
+* **📖**: glossary of the terms used in the app.
+* **Presenter**: large fonts in the page and in every chart, for projecting in class. Collapse
+  the sidebar with « for a wider chart.
+* **Full precision**: off by default (values rounded to 2 decimals, small biases to 2
+  significant digits); on shows 4 decimals. Exports always keep full precision.
+
+The **tabs** are only computed when opened, so the app stays fast and the Monte Carlo results
+are loaded only when the Monte Carlo or Statistics tab is first opened.
+
+### Parameter panel (sidebar)
+
+Drives every tab; all changes recompute the chromatogram immediately.
+
+* **1 · Peaks**: peak 1 % area (slider and exact field; peak 2 = 100 − peak 1). For each peak a
+  width FWHM (0.02–0.50 min) and a symmetry factor As (0.60–2.50, step 0.05; As < 1 fronting,
+  > 1 tailing). Both peaks can now be asymmetric. **⇄ Swap the two peaks** exchanges area,
+  width and symmetry (retention times stay), e.g. to turn "small impurity before a large peak"
+  into "large tailing peak followed by a small impurity". A **width link** (independent, equal,
+  locked ratio) and **×0.8 / ×0.9 / ×1.1 / ×1.25** buttons scale the widths together. The
+  **tailing convention** applies to both peaks (section 4).
+* **2 · Separation**: either a **target Rs** (t₂ computed; presets 0.5, 0.8, 1, 1.2, 1.5, 2) or
+  **fixed retention times** (Rs computed). Switching keeps the chromatogram continuous.
+* **3 · Measurement**: baseline offset (default 0) and optional Gaussian noise (off by default);
+  in Full mode also total area, sampling interval, time window and the noise seed.
+* **Integration thresholds** (Full mode): every detection criterion, recorded in the reports.
+* **◀ Scenario / Scenario ▶** step through the 27 predefined scenarios, **Reset** restores the
+  defaults, **➕ My scenarios** saves the current case for the Compare tab.
+
+### Tab 1, Explorer
 
 * **Split method shown**: *Automatic dropline* (the integrator's decision), *Manual dropline*,
-  *Tangent skim* or *Exponential skim*. The metrics, the fills on the chart and the exports
-  follow the selected method.
-* **Click to place the dropline**: click anywhere on the chromatogram (or on a point of the
-  bias-vs-position curve) and a manual dropline is put at that retention time; the view switches
-  to *Manual dropline* if needed. Box-zoom by dragging still works. The click position is the
-  nearest sampled time; the slider refines it. Clicking twice on exactly the same sample
-  deselects it, so a second click is needed to place it there again.
-* **Manual dropline**: a slider moves the boundary between the integration limits (same
-  baseline and limits as the automatic integration). Buttons reset it to the automatic
-  position or snap it to the theoretical zero-bias point. The automatic dropline stays visible
-  as a faint reference, and a curve shows the peak 1 bias for every possible dropline position.
-  By default the manual line restarts at the automatic dropline when the chromatogram changes;
-  "Keep this position" holds it at a fixed retention time instead.
-* **Previous chromatogram**: after every parameter change the previous signal and dropline are
-  drawn in faint grey, and a line under the chart summarises what changed (dropline position,
-  P1 integrated %, bias, Rs, integration type). Toggle it with the *Previous chromatogram*
-  layer.
-* **System suitability indicators**: resolution, peak-to-valley ratio p/v, S/N of both peaks
-  (Ph. Eur. 2.2.46 definitions) and the % levels at S/N = 3 and 10. S/N is infinite until noise
-  is switched on.
+  *Tangent skim* or *Exponential skim*. Clicking anywhere on the chromatogram places a manual
+  dropline there; a slider refines it.
+* **The chromatogram** comes first. **View** presets keep it readable: *Signal* (what the
+  integrator sees), *Areas* (true profiles and the areas assigned to each peak, default),
+  *Gain / loss* (hatched: the part of each peak counted in the other), *Everything*, or *Custom*
+  (choose the layers). The reported %, true % and bias of each peak are written on the chart.
+  **Zoom**: cluster, dropline region, small peak (y × 10) or full window. **Previous** draws the
+  previous chromatogram faintly with a one-line summary of what changed; **Keep zoom** keeps your
+  zoom when parameters change.
+* **Metrics**: integration type, actual Rs, peak 1 reported vs true %, peak 1 and peak 2 bias,
+  net transfer.
+* **💬 What happened?**: a plain-language explanation generated from the current result:
+  how well the peaks are separated, how the boundary was found (valley, shoulder, manual, or no
+  split), how much of each peak went to the other, the bias and what it means for the peak's own
+  amount, the reasons (size difference, fronting or tailing towards the other peak) and how far
+  the boundary is from the unbiased (zero-bias) position. **❓ What am I looking at?** explains
+  the chart.
+* **📈 How does the bias depend on…**: pick Rs, peak 1 area, As₁, As₂, both widths, FWHM₁ or
+  FWHM₂ and see the peak 1 bias (and actual Rs) over its whole range at once, with the current
+  chromatogram marked. Each point is a complete chromatogram integrated like the one above (with
+  the selected skim, if one is shown).
+* **🎓 Challenge mode** (analyst view): the true peaks and true areas are hidden, as for a real
+  integrator, and the sidebar parameters are locked away. Click where you would put the
+  dropline, then **Reveal**: the true profiles, the parts your boundary moved, and a table
+  comparing your dropline, the integrator's and the zero-bias position (time, reported %,
+  bias). **🎲 New random chromatogram** draws random areas, widths, symmetries and resolution.
+* System suitability indicators (Rs, peak-to-valley ratio, S/N, S/N = 3/10 levels), area
+  gain/loss table, theoretical vs integrated bars and waterfall, integration method comparison,
+  bias vs dropline position, and (Full mode) derivative diagnostics, transfer matrix, profile
+  measurements and the full result table.
+* Exports: PNG, chromatogram CSV, parameters/results CSV, traceability TXT.
 
-Below the chart:
+### Tab 2, Compare
 
-* the gain/loss table (perpendicular splits);
-* the transfer matrix;
-* theoretical vs integrated % bars;
-* a waterfall from the theoretical % to the integrated % (lost, gained, outside limits,
-  baseline/noise, normalisation);
-* **integration method comparison**: the cluster split by dropline, tangent skim and
-  exponential skim side by side, with a table of P1 %, P2 % and bias for each method, the
-  manual dropline (if used) and the zero-bias reference;
-* derivative diagnostics (smoothed signal, d1, d2);
-* profile measurements;
-* exports: PNG, chromatogram CSV, parameters/results CSV, traceability TXT.
+Previous/next/selector over the 27 predefined scenarios (P1 2, 5, 10 % × As₂ 0.8, 1.0, 1.2 ×
+Rs 0.8, 1.0, 1.5). **My scenarios**: save your own cases with **➕ Add to my scenarios** (full
+parameter set, thresholds and split method, including a manual dropline position), step
+through, rename, reorder, load or delete them, and save/load the list as a JSON file. The
+**side-by-side comparison** draws any mix of predefined and own scenarios on shared axes, with
+a results table, a **What differs** table and PNG/CSV export.
 
-**Tab 2, Scenario Comparison**: previous/next/selector over the 27 scenarios (P1 area 2, 5,
-10 % × As₂ 0.8, 1.0, 1.2 × Rs 0.8, 1.0, 1.5), the current scenario card, and a table of all 27
-scenarios.
+### Tab 3, Width & Rs
 
-* **My scenarios**: your own cases instead of (or as well as) the predefined ones. **➕ Add to my
-  scenarios** (sidebar, Interactive Explorer, or this tab, with an optional name; otherwise a
-  name is generated from P1 %, As₂, Rs and widths) stores the complete parameter set, the
-  integration thresholds and the split method shown in the explorer: automatic dropline,
-  manual dropline (with its position), tangent or exponential skim. Step through them with
-  Previous/Next or the selector (each loads into the panel and the explorer), rename, reorder,
-  load or delete them, and **save the list as a JSON file** to keep it between sessions or
-  share it; **Load scenarios from a file** adds to or replaces the list (the file is checked
-  and invalid scenarios are refused with a message).
-* **Side-by-side comparison** of any mix of predefined scenarios and my scenarios (each shown
-  with its own split method), shared axes by default, a results table, a **"What differs"**
-  table listing only the inputs that differ between the selected chromatograms (including
-  split method, tailing convention and thresholds), and PNG/CSV export.
+Scale the peak widths. **Mode A** keeps the retention times (Rs changes); **Mode B** keeps the
+target Rs (t₂ moves). Reference and modified chromatograms side by side, sweeps of actual Rs,
+overlap and peak 1 bias for both modes, and an overlay at several widths.
 
-**Tab 3, Peak Width & Resolution**: scale the peak 1 and/or peak 2 widths. **Mode A** keeps the
-retention times, so the actual Rs changes. **Mode B** keeps the target Rs, so t₂ moves.
-A **both peaks** scale multiplies the two widths together (on top of the individual scales).
-Reference and modified chromatograms are shown side by side. Sweeps compare both modes for
-actual Rs, theoretical overlap and peak 1 bias. Includes an overlay at several widths.
+### Tab 4, Animation
 
-**Tab 4, Animation**: one variable changes while everything else comes from the parameter
-panel: both widths (scale factor), FWHM₁, FWHM₂, As₂, target Rs, t₂ or the P1 area. Choose the
-range and the number of frames (5–80). For widths and As₂ you choose whether the retention
-times stay fixed (Rs changes) or the resolution stays fixed (t₂ moves); for As₂ also the
-tailing convention (constant leading half-width by default here, so that tailing visibly
-degrades Rs). Three presets set up the classic cases: peak broadening at fixed tR, peak 2
-tailing with the front fixed, and separation from Rs 0.6 to 2.0.
+One variable changes while everything else comes from the panel: both widths, FWHM₁, FWHM₂,
+As₁, As₂, target Rs, t₂ or the P1 area. Four presets: broadening at fixed tR, peak 2 tailing,
+peak 1 tailing (front fixed) and separation from Rs 0.6 to 2.0. For widths and symmetries you
+choose fixed retention times (Rs changes) or fixed Rs (t₂ moves), for symmetries also the
+tailing convention. **Y axis**: *fixed* (tallest frame, heights comparable), *fit each frame*
+(shapes always fill the panel) or *zoom on the smaller peak*. The interactive chart has ▶ Play
+and a frame slider; the lower panel builds up Rs and P1 bias. **Create GIF** (three sizes,
+optional back-and-forth) and **Create MP4** (when `ffmpeg` is installed) use the same y-axis
+choice; the frame table downloads as CSV.
 
-* The interactive chart has ▶ Play / Pause and a frame slider. All frames share the same time
-  window, sampling and axes. Each frame shows the areas assigned to each peak, the dropline
-  (or skim), the individual profiles and a fading trail of the previous 8 frames; the lower
-  panel builds up Rs and the P1 bias against the animated variable. The split method can be
-  the dropline or a tangent / exponential skim.
-* **Create GIF** renders an animated GIF (900 × 560, 1200 × 746 or 700 × 436 px; loops; the
-  last frame is held 1.2 s; optional back-and-forth). **Create MP4** is offered when the
-  `ffmpeg` program is installed. The frame table (Rs, integration type, dropline, P1 %, bias)
-  downloads as CSV.
-* The interactive chart thins each curve to about 400 points to keep the page light; the GIF
-  and MP4 use every sample.
+### Tab 5, Maps
 
-**Tab 5, Method Development**: how much resolution is enough? Noise-free scans with the
-panel's widths, t₁, sampling interval and thresholds, integrated by the same engine.
+* **Two-variable bias map**: the signed peak 1 bias over any two of Rs, peak 1 area, As₁, As₂
+  and the width ratio FWHM₂/FWHM₁ (everything else from the panel), for the dropline or a skim.
+  Blue = underestimated, red = overestimated, grey = non-integrable, a contour at a chosen
+  |bias|, the current chromatogram marked, and **Open in Explorer** for any point.
+* **How much resolution is enough?**: tolerance on peak 1 (absolute pp or relative %),
+  minimum-resolution calculator (lowest Rs from which every higher Rs passes, per method),
+  requirement table (P1 0.05–50 % × As₂ 0.7–1.4) and the design-space map of |bias| over Rs ×
+  P1 area with the tolerance contour.
 
-* Tolerance on peak 1: absolute (percentage points) or relative (% of the P1 amount).
-* **Minimum-resolution calculator**: for a P1 area and As₂, the lowest Rs (scanned 0.30–3.00
-  in steps of 0.01) from which every higher Rs is integrable and within the tolerance, for each
-  split method; |bias| vs Rs plot with the non-integrable range shaded. *Open in explorer at
-  this Rs* loads the condition into the panel.
-* **Requirement table** (on demand): minimum Rs for P1 0.05–50 % × As₂ 0.7–1.4, CSV export.
-* **Design-space map**: |P1 bias| over Rs × P1 area (log scale, 0.05–50 %) for one method and
-  As₂, with the tolerance contour, the minimum-Rs line and the non-integrable region; CSV export.
+### Tab 6, Monte Carlo (Full mode)
 
-**Tab 6, Monte Carlo Simulation**: configure the run (default 1,000,000 chromatograms, seed
-20261211) and execute it with a progress bar. You can then load saved runs and download the
-summary, by-resolution and by-symmetry tables, the traceability report, the configuration, the
-successful and rejected per-simulation CSVs, or a ZIP of everything.
+Configure and run the batch simulation (default 1,000,000 chromatograms, seed 20261211) with a
+progress bar, load saved runs and download the summary, the by-resolution and by-symmetry
+tables, the traceability report, the configuration, the per-simulation CSVs or a ZIP.
 
-**Tab 7, Statistical Analysis**: filter by resolution range, peak 1 area range, peak 2
-symmetry and integration type. Plots cover:
+### Tab 7, Statistics (Full mode)
 
-* bias vs Rs;
-* bias vs peak 1 area;
-* bias vs As₂;
-* valley vs shoulder bias;
-* integration outcome vs Rs;
-* bias by integration type;
-* a heatmap of mean bias (or mean |bias|) over Rs × peak 1 area;
-* distributions of bias and |bias|.
+Filter by resolution, peak 1 area, As₂ and integration type. Bias vs Rs, vs peak 1 area and vs
+As₂, valley vs shoulder bias, integration outcome vs Rs, bias by integration type, a heatmap
+of mean bias over Rs × peak 1 area and the bias distributions, with sample sizes. **Open in
+Explorer** regenerates any single simulation from the documented seed.
 
-Sample sizes are shown everywhere. Success rates (all simulations) are kept separate from bias
-statistics (integrated simulations only). **Open in Interactive Explorer** regenerates any
-single simulation on demand from the documented seed, so the 1,000,000 runs are never repeated.
+### Tab 8, Guide
 
-**Tab 8, Model & Methods**: equations and assumptions.
+Glossary, suggested explorations for a lesson, and the equations, assumptions and thresholds.
 
 ## 4. Mathematical model
 
@@ -209,9 +195,10 @@ Area A = h·√(π/2)·(σL+σR)      FWHM W = √(2 ln2)·(σL+σR)
 * **Symmetry parameter** = Ph. Eur. 2.2.46 / USP symmetry factor `As = W0.05/(2d)`. For this
   model `As = (σL+σR)/(2σL)`, i.e. **σR/σL = 2·As − 1**, which is also the asymmetry factor
   b/a.
-  As = 1.0 is symmetric, As < 1 is fronting, As > 1 is tailing. Range 0.7–1.4 means σR/σL from
-  0.4 to 1.8.
-* **Tailing convention** (peak 2): with *constant FWHM* (default, and always in the Monte
+  As = 1.0 is symmetric, As < 1 is fronting, As > 1 is tailing. The controls allow 0.6–2.5
+  (σR/σL from 0.2 to 4.0) for both peaks; the Monte Carlo uses As₁ = 1 and As₂ 0.7–1.4
+  (σR/σL 0.4 to 1.8), as specified.
+* **Tailing convention** (both peaks): with *constant FWHM* (default, and always in the Monte
   Carlo) the entered FWHM is kept and As only moves width between the leading and trailing
   side, so half-height Rs does not depend on As. With *constant leading half-width* the
   leading SD is that of a Gaussian of the entered width, `σL = W/(2√(2 ln2))`, and
@@ -334,7 +321,7 @@ or start a run from the Monte Carlo tab.
 * indistinguishable peaks;
 * strongly unequal areas;
 * different widths;
-* As₂ 0.7–1.4;
+* As₂ 0.7–1.4 and As₁ 0.7–2.5;
 * Rs 0.6–3.0;
 * fixed retention times, a baseline offset, and noise replicates.
 
@@ -361,9 +348,15 @@ For each case it checks the following, as independently of the implementation as
 * animation: common time axis, each frame identical to a direct simulation, Rs × width scale
   constant at fixed tR, Rs following an animated target, and the GIF / MP4 / Plotly frame counts;
 * my scenarios: file round trip, re-simulation identical to the explorer for every split
-  method, clipping of a manual time, rejection of malformed files, and the differences table.
+  method, clipping of a manual time, rejection of malformed files, and the differences table;
+* bias sign: a peak reported at 9 % instead of 10 % has a bias of exactly −1 pp;
+* teaching features: peak 1 asymmetry (exact areas, FWHM in both conventions, a tailing peak 1
+  losing more area), peak swap (involution, shapes exchanged, Rs kept), sensitivity curve and
+  two-variable map points identical to direct simulations (dropline and skims), share-link
+  round trip and rejection of invalid links, the explanation stating the right integration
+  type, bias value and sign, and the animation y-axis modes.
 
-The current status is **303/303 checks passed** (`validation_report.txt`).
+The current status is **328/328 checks passed** (`validation_report.txt`).
 
 ## 9. Assumptions and limitations
 

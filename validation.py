@@ -399,6 +399,121 @@ def sign_convention_checks():
           bool(np.allclose(df.bias1[ok], df.int_pct1[ok] - df.p1_area_pct[ok], atol=1e-9)))
 
 
+def teaching_checks():
+    """v1.4 teaching features: peak 1 asymmetry, peak swap, sensitivity curve, two-variable map, share link,
+    plain-language explanation, animation y-axis modes."""
+    from chromatogram_engine import TAILING_CONSTANT_LEADING
+    from simulation_engine import (swap_peaks, sensitivity_table, grid_scan, state_token, token_to_record,
+                                   scenario_record, animation_frames)
+    from analysis_engine import explain_result
+    import visualization as viz
+    log("")
+    log("Case: teaching features (v1.4)")
+    st_ = IntegrationSettings()
+    # --- peak 1 asymmetry
+    worst_a, worst_fw, worst_lead = 0.0, 0.0, 0.0
+    for a1 in (0.7, 1.0, 1.3, 1.8, 2.5):
+        p = ChromatogramParameters(p1_area_pct=60.0, symmetry1=a1, target_resolution=2.5)
+        r = simulate(p, st_)
+        worst_a = max(worst_a, abs(np.trapezoid(r.chrom.p1, r.chrom.t) - 60.0) / 60.0)
+        worst_fw = max(worst_fw, abs(r.meas["peak1"]["fwhm"] - p.fwhm1) / p.fwhm1)
+        q = p.copy(tailing_mode=TAILING_CONSTANT_LEADING)
+        rq = simulate(q, st_)
+        worst_lead = max(worst_lead, abs(rq.meas["peak1"]["fwhm"] - p.fwhm1 * a1) / (p.fwhm1 * a1)
+                         + abs(rq.actual_rs - 2.5))
+    check("Peak 1 asymmetry (As₁ 0.7–2.5): area exact, FWHM₁ kept (constant FWHM)", worst_a < 1e-6 and worst_fw < 1e-4,
+          f"area {worst_a:.1e}, FWHM {worst_fw:.1e}")
+    check("Peak 1 asymmetry, constant leading: FWHM₁ = FWHM × As₁ and target Rs reached", worst_lead < 1e-3,
+          f"max {worst_lead:.1e}")
+    r_t = simulate(ChromatogramParameters(p1_area_pct=10.0, symmetry1=1.6, target_resolution=1.2), st_)
+    r_0 = simulate(ChromatogramParameters(p1_area_pct=10.0, symmetry1=1.0, target_resolution=1.2), st_)
+    check("A tailing peak 1 (As₁ 1.6) loses more area to peak 2 than a Gaussian one at the same Rs",
+          r_t.balance.lost1 > r_0.balance.lost1, f"lost {r_t.balance.pct_of_total(r_t.balance.lost1):.3f} % vs "
+          f"{r_0.balance.pct_of_total(r_0.balance.lost1):.3f} %")
+    generic_checks(r_t, "As₁ 1.6, P1 10 %, Rs 1.2")
+    # --- swap
+    p = ChromatogramParameters(p1_area_pct=4.0, fwhm1=0.08, fwhm2=0.15, symmetry1=1.0, symmetry2=1.7,
+                               target_resolution=1.3)
+    q = swap_peaks(p)
+    check("Swap peaks twice returns the original parameters", swap_peaks(q) == p)
+    rp, rq = simulate(p, st_), simulate(q.copy(target_resolution=p.nominal_resolution()), st_)
+    shape_ok = (abs(rq.meas["peak1"]["fwhm"] - rp.meas["peak2"]["fwhm"]) < 1e-4
+                and abs(rq.meas["peak2"]["fwhm"] - rp.meas["peak1"]["fwhm"]) < 1e-4
+                and abs(rq.balance.theo_pct1 - rp.balance.theo_pct2) < 1e-9
+                and abs(rq.meas["peak1"]["symmetry"] - rp.meas["peak2"]["symmetry"]) < 1e-3)
+    check("Swap: the first peak takes the second peak's area, width and symmetry (and vice versa)", shape_ok)
+    check("Swap at fixed Rs keeps the resolution", abs(rq.actual_rs - rp.actual_rs) < 1e-4,
+          f"Rs {rp.actual_rs:.4f} → {rq.actual_rs:.4f}")
+    # --- sensitivity curve
+    base = ChromatogramParameters(p1_area_pct=5.0, target_resolution=1.0, symmetry2=1.2)
+    df = sensitivity_table(base, st_, "target_resolution", [0.9, 1.1, 1.4])
+    worst = max(abs(row.bias1 - simulate(base.copy(target_resolution=row.value), st_).balance.bias1)
+                for row in df.itertuples())
+    check("Sensitivity curve: each point equals a direct simulation", worst < 1e-12, f"max |Δ| {worst:.1e} pp")
+    rs_curve = sensitivity_table(base, st_, "target_resolution", np.linspace(1.2, 2.4, 7))["bias1"].abs().to_numpy()
+    check("Sensitivity curve: |P1 bias| decreases as Rs increases (valley region, P1 5 %)",
+          bool(np.all(np.diff(rs_curve) < 0)), " → ".join(f"{v:.3g}" for v in rs_curve))
+    dft = sensitivity_table(base, st_, "symmetry2", [1.0, 1.5], method=METHOD_TANGENT)
+    from simulation_engine import skim_results
+    ref = skim_results(simulate(base.copy(symmetry2=1.5), st_))[METHOD_TANGENT].pct1 - 5.0
+    check("Sensitivity curve with a skim equals the explorer's skim", abs(dft.bias1.iloc[-1] - ref) < 1e-12)
+    # --- two-variable map
+    g = grid_scan(base, st_, "resolution", [0.9, 1.2, 1.6], "symmetry1", [0.8, 1.0, 1.4])
+    worst = 0.0
+    for row in g.itertuples():
+        rr = simulate(base.copy(target_resolution=row.x, symmetry1=row.y), st_)
+        ref = rr.balance.int_pct1 if rr.integ.integrable else np.nan
+        if np.isfinite(ref) != np.isfinite(row.int_pct1):
+            worst = np.inf
+        elif np.isfinite(ref):
+            worst = max(worst, abs(ref - row.int_pct1))
+    check("Two-variable map (Rs × As₁): every cell equals a direct simulation (incl. integrability)",
+          worst < 2e-3, f"max |Δ| {worst:.1e} pp (map uses a common time axis)")
+    g2 = grid_scan(base, st_, "p1_area_pct", [2.0, 10.0], "width_ratio", [0.7, 1.5], method=METHOD_EXPONENTIAL)
+    rr = simulate(base.copy(p1_area_pct=10.0, fwhm2=base.fwhm1 * 1.5), st_)
+    ref = skim_results(rr)[METHOD_EXPONENTIAL].pct1
+    val = g2[(g2.x == 10.0) & (g2.y == 1.5)].int_pct1.iloc[0]
+    check("Two-variable map (P1 % × width ratio, exponential skim) equals the explorer", abs(val - ref) < 2e-3,
+          f"|Δ| {abs(val - ref):.1e} pp")
+    # --- share link
+    rec = scenario_record(ChromatogramParameters(p1_area_pct=3.3, symmetry1=1.25, symmetry2=0.85, fwhm2=0.13,
+                                                 target_resolution=1.07, noise_sd=0.5),
+                          IntegrationSettings(valley_min_depth_rel=0.002), "manual", 5.04321)
+    back = token_to_record(state_token(rec))
+    check("Share link: parameters, thresholds, split and manual dropline survive the round trip",
+          back["params"] == rec["params"] and back["settings"] == rec["settings"] and back["split"] == "manual"
+          and abs(back["manual_time"] - 5.04321) < 1e-9, f"token length {len(state_token(rec))}")
+    try:
+        token_to_record("not-a-token")
+        bad = False
+    except ValueError:
+        bad = True
+    check("Share link: an invalid link is rejected with a readable error", bad)
+    # --- explanation
+    ok = True
+    for kw in (dict(p1_area_pct=5.0, target_resolution=1.0), dict(p1_area_pct=10.0, target_resolution=0.8),
+               dict(p1_area_pct=90.0, symmetry1=1.5, target_resolution=1.2)):
+        rr = simulate(ChromatogramParameters(**kw), st_)
+        txt = " ".join(explain_result(rr))
+        word = "underestimated" if rr.balance.bias1 < 0 else "overestimated"
+        ok &= (f"peak 1 is {word}" in txt) and (f"{rr.balance.bias1:+.2f}" in txt or f"{rr.balance.bias1:+.3f}" in txt)
+        ok &= (rr.integ.status_label.lower() in txt.lower())
+    rn = simulate(ChromatogramParameters(p1_area_pct=2.0, target_resolution=0.5), st_)
+    ok &= "no split" in " ".join(explain_result(rn))
+    check("Plain-language explanation states the integration type, the bias value and its sign correctly", ok)
+    # --- animation y modes
+    fr = animation_frames(ChromatogramParameters(p1_area_pct=10.0), st_, "width_scale", np.linspace(1, 2.5, 6),
+                          rt_mode=RT_MODE_FIXED)
+    tops_fit = viz.anim_y_tops(fr, viz.ANIM_Y_FIT)
+    heights = np.array([r.chrom.signal.max() for r in fr.results])
+    fig = viz.animation_figure(fr, y_mode=viz.ANIM_Y_FIT)
+    rng_ok = all(abs(f.layout.yaxis.range[1] - t) < 1e-6 for f, t in zip(fig.frames, tops_fit))
+    check("Animation 'fit each frame': y range follows the tallest point of every frame",
+          rng_ok and bool(np.all(np.diff(tops_fit) < 0)) and np.allclose(tops_fit, 1.08 * heights, rtol=1e-6))
+    tops_fix = viz.anim_y_tops(fr, viz.ANIM_Y_FIXED)
+    check("Animation 'fixed': one y range for all frames", np.ptp(tops_fix) == 0)
+
+
 def scenario_checks():
     """User scenarios: record, re-simulation, file round trip, differences."""
     import json as _json
@@ -553,6 +668,7 @@ def main():
     animation_checks()
     scenario_checks()
     sign_convention_checks()
+    teaching_checks()
 
     log("")
     log("=" * 78)
