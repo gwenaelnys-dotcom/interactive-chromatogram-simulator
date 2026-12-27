@@ -1,0 +1,137 @@
+==============================================================================
+MONTE CARLO SIMULATION - TRACEABILITY REPORT
+Interactive Chromatogram Simulator and Integration Explorer v1.0.0
+==============================================================================
+Created (UTC): 2026-12-11T06:35:27+00:00
+Runtime: 124.9 s
+
+SOFTWARE
+  python: 3.13.18
+  numpy: 2.5.3
+  scipy: 1.18.1
+  pandas: 3.0.5
+  platform: Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39
+  streamlit: 1.68.0
+  plotly: 7.2.0
+
+RANDOM NUMBER GENERATION
+  numpy.random.default_rng (PCG64), seed = 20261211
+  All random inputs are drawn up-front in the order: peak-1 area (uniform),
+  resolution (uniform), peak-2 symmetry index (integers) - results do not depend on batch size.
+
+SIMULATION DESIGN
+  Number of simulations: 1,000,000
+  Batch size: 5,000 (signals are discarded after each batch)
+  Peak 1 theoretical area: U(0.0, 100.0) %
+  Peak 2 theoretical area: 100 % - peak 1
+  Resolution: U(0.8, 2.0)
+  Peak 1 symmetry: 1.0
+  Peak 2 symmetry levels (equiprobable): [0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4]
+  Total area: 100.0 mAU*min; t1 = 5.0 min; FWHM1 = 0.1 min; FWHM2 = 0.1 min
+  Sampling: 40.0 points per FWHM (dt = 0.0025 min); 776 points per chromatogram
+  Time window: 4.2000 - 6.1375 min
+  Baseline offset: 0.0; noise SD: 0.0
+
+MODEL AND ASSUMPTIONS
+- Peaks: bi-Gaussian (split Gaussian). Apex at the retention time; leading SD sL, trailing SD sR.
+  y(t) = h exp(-(t-tR)^2 / (2 s^2)), s = sL for t < tR, s = sR for t >= tR.
+- Width parameter: FWHM W = sqrt(2 ln 2) (sL + sR). Area A = h sqrt(pi/2) (sL + sR).
+- Symmetry parameter: Ph. Eur. 2.2.46 symmetry factor As = W0.05/(2d) = (sL + sR)/(2 sL),
+  i.e. sR/sL = 2 As - 1 (= asymmetry factor b/a). As = 1 symmetric, < 1 fronting, > 1 tailing.
+- Peak 1: Gaussian (As = 1.0). Peak 2 area = 100 % - peak 1 area.
+- Resolution: Rs = sqrt(2 ln 2) (t2 - t1)/(W1 + W2) = 1.1774 dt/(W1 + W2) (half-height definition;
+  Ph. Eur. rounds the constant to 1.18). For bi-Gaussian peaks identical to the tangent (USP) value.
+  Target-resolution mode: t2 = t1 + Rs (W1 + W2)/1.1774.
+- Baseline: flat (offset), optional white Gaussian noise. Detector linear, no drift, no extra-column effects.
+- This is a mathematical model, NOT experimentally validated chromatographic behaviour.
+
+INTEGRATION (signal-only; theoretical profiles/areas are never used to place the dropline)
+- Baseline: median of the first/last 5% of the window (flat).
+- Noise: robust SD (1.4826 x MAD) of the baseline regions; significance factor k = 4.0.
+- Smoothing/derivatives: Savitzky-Golay (order 3); window = 0.25 x FWHM estimated from the signal
+  (>= 5 points, odd).
+- Priority 1 Valley: second local maximum with height >= max(k sd, 0.001 H) and dip (prominence)
+  >= max(0.001 x smaller maximum, k sd). Dropline at the valley minimum.
+- Priority 2 Shoulder: oriented slope (d1 on the leading flank, -d1 on the trailing flank) shows a second
+  maximum (>= max(k sd_d1, 0.005 x flank slope max)) separated by a slope minimum whose depth
+  >= 0.05 x the smaller slope maximum and >= k sd_d1. Dropline at the slope minimum (d2 = 0).
+- Priority 3 Non-integrable otherwise (no forced result).
+- Integration limits: walk outward until the smoothed corrected signal < max(k sd, 0.0001 H).
+- Areas: trapezoidal rule with exact linear interpolation at the dropline.
+- Bias: theoretical % - integrated % (percentage points); positive = underestimated.
+
+NUMERICAL CONSISTENCY CHECKS
+  Max |I1 - (T1 - lost1 + gained1 - outside1 + residual1)|: 1.421e-14 mAU*min
+  Actual Rs re-measured from profiles on 2000 random simulations: max |actual - nominal| = 1.87e-06, mean = 4.66e-07
+
+SUMMARY
+  Simulations                                   1,000,000
+  Successfully integrated                       991,658
+  Success rate (%)                              99.1658
+  Non-integrable (n)                            8,342
+  Non-integrable (% of all)                     0.8342
+  Valley (n)                                    970,559
+  Valley (% of all)                             97.0559
+  Shoulder (n)                                  21,099
+  Shoulder (% of all)                           2.1099
+  All integrated: mean P1 bias (pp)             -0.1077
+  All integrated: SD P1 bias (pp)               1.0062
+  All integrated: median P1 bias (pp)           0.0004
+  All integrated: mean |P1 bias| (pp)           0.3767
+  All integrated: 95th pct |P1 bias| (pp)       1.9609
+  All integrated: max |P1 bias| (pp)            12.7255
+  Valley: mean P1 bias (pp)                     -0.1256
+  Valley: SD P1 bias (pp)                       0.8733
+  Valley: median P1 bias (pp)                   0.0003
+  Valley: mean |P1 bias| (pp)                   0.3215
+  Valley: 95th pct |P1 bias| (pp)               1.5959
+  Valley: max |P1 bias| (pp)                    12.0063
+  Shoulder: mean P1 bias (pp)                   0.7137
+  Shoulder: SD P1 bias (pp)                     3.4374
+  Shoulder: median P1 bias (pp)                 1.0648
+  Shoulder: mean |P1 bias| (pp)                 2.9164
+  Shoulder: 95th pct |P1 bias| (pp)             5.9662
+  Shoulder: max |P1 bias| (pp)                  12.7255
+
+BY RESOLUTION (bias statistics among successfully integrated simulations only)
+resolution_group     n  success_rate_pct  valley_pct  shoulder_pct  n_integrated  mean_bias1_pp  sd_bias1_pp  mean_abs_bias1_pp
+    (0.799, 0.9] 83083           95.6537     80.7084       14.9453         79472        -0.4386       2.8481             2.0444
+      (0.9, 1.0] 83698           97.8626     91.4012        6.4613         81909        -0.2503       1.6543             1.1229
+      (1.0, 1.1] 83427           98.8025     96.4436        2.3589         82428        -0.1885       0.9697             0.6247
+      (1.1, 1.2] 83092           99.4308     98.4295        1.0013         82619        -0.1414       0.5754             0.3516
+      (1.2, 1.3] 83551           99.6709     99.2711        0.3998         83276        -0.1036       0.3414             0.1996
+      (1.3, 1.4] 82801           99.7452     99.6051        0.1401         82590        -0.0720       0.2060             0.1152
+      (1.4, 1.5] 83638           99.7740     99.7453        0.0287         83449        -0.0470       0.1233             0.0659
+      (1.5, 1.6] 83413           99.7734     99.7734        0.0000         83224        -0.0299       0.0746             0.0381
+      (1.6, 1.7] 83816           99.8091     99.8091        0.0000         83656        -0.0182       0.0441             0.0217
+      (1.7, 1.8] 83311           99.8380     99.8380        0.0000         83176        -0.0110       0.0259             0.0125
+      (1.8, 1.9] 82920           99.8239     99.8239        0.0000         82774        -0.0063       0.0148             0.0071
+      (1.9, 2.0] 83250           99.8018     99.8018        0.0000         83085        -0.0036       0.0083             0.0040
+
+BY PEAK 2 SYMMETRY
+ symmetry2_group      n  success_rate_pct  valley_pct  shoulder_pct  n_integrated  mean_bias1_pp  sd_bias1_pp  mean_abs_bias1_pp
+          0.7000 124868           97.6623     91.7209        5.9415        121949        -0.7724       2.0347             1.1551
+          0.8000 125150           98.5697     94.5721        3.9976        123360        -0.3161       1.3469             0.6612
+          0.9000 124930           99.1923     96.4748        2.7175        123921        -0.1033       0.9027             0.3982
+          1.0000 124857           99.4898     97.7807        1.7092        124220         0.0014       0.5935             0.2510
+          1.1000 124908           99.5589     98.5349        1.0240        124357         0.0506       0.4195             0.1784
+          1.2000 125651           99.5917     98.9359        0.6558        125138         0.0771       0.3280             0.1449
+          1.3000 124866           99.6332     99.1775        0.4557        124408         0.0908       0.2779             0.1277
+          1.4000 124770           99.6273     99.2458        0.3815        124305         0.0946       0.2459             0.1159
+
+OUTPUT FILES (SHA-256)
+  mc_successful.csv  f4224bc2477b776ab2b0bdb5d06c527262c67420119b8a8400973ec33ee24ca7
+  mc_rejected.csv  00ab5a3dd7f22ea22b411f6653194d6e5f20cf17c8da0eed4928cdad533567c5
+  mc_summary.csv  7b448881bcc2245834b40ee84aa0a854a644e1272bfaa27a2775239127a8189d
+  mc_by_resolution.csv  dd3f6bc30c0d5261538482f48a7ed8f648097904036949823fbabdb5d92a5fab
+  mc_by_symmetry.csv  d8843227bdb2c767e42dff13cb148f453ff4c2401a9df539dc435613614bd970
+  mc_config.json  cda4069312e59f41e4a88af4f5c727bdd78f9ffdc194d23a9fab095f7c91d71a
+
+Reason codes for non-integrable simulations:
+  1: No peak exceeds the detection threshold.
+  2: Only one maximum was found and the slope (first derivative) of both flanks is unimodal: no valley and no slope minimum (shoulder) exists.
+  3: Only one maximum was found. A slope minimum exists on a flank, but its depth is below the shoulder acceptance threshold.
+  4: A second maximum exists but the dip between the maxima is below the valley threshold, and no acceptable shoulder was found.
+
+Note: integration success rates refer to all simulations; bias statistics refer to the
+successfully integrated subset only. This is a model-based study, not experimental validation.

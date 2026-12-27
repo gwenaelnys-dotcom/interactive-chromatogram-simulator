@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Secrets and local settings
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Build output / archives
+*.zip
+dist/
+build/
+
+# Large per-simulation Monte Carlo results (regenerate with simulation_engine.py)
+mc_results/**/mc_successful.csv
+mc_results/**/mc_rejected.csv

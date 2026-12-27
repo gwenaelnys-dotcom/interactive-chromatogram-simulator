@@ -1,0 +1,68 @@
+{
+  "app_version": "1.0.0",
+  "created_utc": "2026-12-11T06:35:27+00:00",
+  "runtime_s": 124.87186622619629,
+  "n_points_per_chromatogram": 776,
+  "time_window_min": [
+    4.2,
+    6.1375
+  ],
+  "dt_min": 0.002500000000000391,
+  "config": {
+    "n_simulations": 1000000,
+    "seed": 20261211,
+    "batch_size": 5000,
+    "p1_area_min": 0.0,
+    "p1_area_max": 100.0,
+    "rs_min": 0.8,
+    "rs_max": 2.0,
+    "symmetry1": 1.0,
+    "symmetry2_levels": [
+      0.7,
+      0.8,
+      0.9,
+      1.0,
+      1.1,
+      1.2,
+      1.3,
+      1.4
+    ],
+    "total_area": 100.0,
+    "t1": 5.0,
+    "fwhm1": 0.1,
+    "fwhm2": 0.1,
+    "points_per_fwhm": 40.0,
+    "window_margin_fwhm": 8.0,
+    "baseline_offset": 0.0,
+    "noise_sd": 0.0,
+    "profile_check_samples": 2000
+  },
+  "integration_settings": {
+    "baseline_model": "flat",
+    "baseline_region_fraction": 0.05,
+    "smoothing_fraction": 0.25,
+    "sg_polyorder": 3,
+    "min_window_points": 5,
+    "noise_k": 4.0,
+    "min_peak_height_rel": 0.001,
+    "valley_min_depth_rel": 0.001,
+    "shoulder_min_depth_rel": 0.05,
+    "shoulder_min_slope_rel": 0.005,
+    "limit_threshold_rel": 0.0001
+  },
+  "max_gain_loss_identity_error": 1.4210854715202004e-14,
+  "resolution_check": {
+    "n_checked": 2000,
+    "max_abs_deviation": 1.8687365226366381e-06,
+    "mean_abs_deviation": 4.6600174654237716e-07
+  },
+  "software": {
+    "python": "3.13.18",
+    "numpy": "2.5.3",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5",
+    "platform": "Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39",
+    "streamlit": "1.68.0",
+    "plotly": "7.2.0"
+  }
+}

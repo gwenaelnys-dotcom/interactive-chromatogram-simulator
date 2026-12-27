@@ -1,0 +1,81 @@
+method,p1_area_pct,symmetry2,min_rs,basis
+dropline,0.05,0.7,,not reached up to Rs 3.00
+dropline,0.05,0.8,,not reached up to Rs 3.00
+dropline,0.05,0.9,,not reached up to Rs 3.00
+dropline,0.05,1.0,,not reached up to Rs 3.00
+dropline,0.05,1.1,,not reached up to Rs 3.00
+dropline,0.05,1.2,,not reached up to Rs 3.00
+dropline,0.05,1.3,,not reached up to Rs 3.00
+dropline,0.05,1.4,,not reached up to Rs 3.00
+dropline,0.1,0.7,1.62,grid (integrability limit)
+dropline,0.1,0.8,1.44,grid (integrability limit)
+dropline,0.1,0.9,1.3,grid (integrability limit)
+dropline,0.1,1.0,1.18,grid (integrability limit)
+dropline,0.1,1.1,1.08,grid (integrability limit)
+dropline,0.1,1.2,1.0,grid (integrability limit)
+dropline,0.1,1.3,0.94,grid (integrability limit)
+dropline,0.1,1.4,0.88,grid (integrability limit)
+dropline,0.2,0.7,1.56,grid (integrability limit)
+dropline,0.2,0.8,1.38,grid (integrability limit)
+dropline,0.2,0.9,1.26,grid (integrability limit)
+dropline,0.2,1.0,1.14,grid (integrability limit)
+dropline,0.2,1.1,1.04,grid (integrability limit)
+dropline,0.2,1.2,0.98,grid (integrability limit)
+dropline,0.2,1.3,0.9,grid (integrability limit)
+dropline,0.2,1.4,0.84,grid (integrability limit)
+dropline,0.5,0.7,1.504771423417381,interpolated
+dropline,0.5,0.8,1.356795977781522,interpolated
+dropline,0.5,0.9,1.2400997000601555,interpolated
+dropline,0.5,1.0,1.146281926176042,interpolated
+dropline,0.5,1.1,1.0684137618687413,interpolated
+dropline,0.5,1.2,1.0029635685109095,interpolated
+dropline,0.5,1.3,0.9470329573859617,interpolated
+dropline,0.5,1.4,0.8984409717129792,interpolated
+dropline,1.0,0.7,1.5101410900182755,interpolated
+dropline,1.0,0.8,1.3810423225193986,interpolated
+dropline,1.0,0.9,1.2782887447667184,interpolated
+dropline,1.0,1.0,1.1942507712327066,interpolated
+dropline,1.0,1.1,1.1237694649259435,interpolated
+dropline,1.0,1.2,1.0645606413311246,interpolated
+dropline,1.0,1.3,1.0135987473183825,interpolated
+dropline,1.0,1.4,0.9693096592468854,interpolated
+dropline,2.0,0.7,1.5056227858931668,interpolated
+dropline,2.0,0.8,1.3975624524211323,interpolated
+dropline,2.0,0.9,1.3093097899321156,interpolated
+dropline,2.0,1.0,1.2348802779545414,interpolated
+dropline,2.0,1.1,1.1721479675158146,interpolated
+dropline,2.0,1.2,1.1180328655022502,interpolated
+dropline,2.0,1.3,1.0714816881670743,interpolated
+dropline,2.0,1.4,1.030584203360325,interpolated
+dropline,5.0,0.7,1.4612428400054733,interpolated
+dropline,5.0,0.8,1.3941183083718705,interpolated
+dropline,5.0,0.9,1.3312251791386056,interpolated
+dropline,5.0,1.0,1.2737320043191542,interpolated
+dropline,5.0,1.1,1.2218479648975162,interpolated
+dropline,5.0,1.2,1.176138931231985,interpolated
+dropline,5.0,1.3,1.1352471575511212,interpolated
+dropline,5.0,1.4,1.0988485602032811,interpolated
+dropline,10.0,0.7,1.3666036090327325,interpolated
+dropline,10.0,0.8,1.3528698342279029,interpolated
+dropline,10.0,0.9,1.3237672835090262,interpolated
+dropline,10.0,1.0,1.2860843513524152,interpolated
+dropline,10.0,1.1,1.2468985981951466,interpolated
+dropline,10.0,1.2,1.208891054885149,interpolated
+dropline,10.0,1.3,1.1738599228303064,interpolated
+dropline,10.0,1.4,1.1413604765603533,interpolated
+dropline,20.0,0.7,1.5545150372587906,interpolated
+dropline,20.0,0.8,1.2193194603074464,interpolated
+dropline,20.0,0.9,1.265673830998061,interpolated
+dropline,20.0,1.0,1.2693445613173875,interpolated
+dropline,20.0,1.1,1.2517704022955922,interpolated
+dropline,20.0,1.2,1.226927334995777,interpolated
+dropline,20.0,1.3,1.199515135338879,interpolated
+dropline,20.0,1.4,1.1732356577981764,interpolated
+dropline,50.0,0.7,1.7370675951932182,interpolated
+dropline,50.0,0.8,1.516048781338096,interpolated
+dropline,50.0,0.9,1.2811810089034072,interpolated
+dropline,50.0,1.0,0.52,grid (integrability limit)
+dropline,50.0,1.1,1.1254983517611723,interpolated
+dropline,50.0,1.2,1.1751883752314896,interpolated
+dropline,50.0,1.3,1.1801714521727427,interpolated
+dropline,50.0,1.4,1.172389596701546,interpolated

@@ -1,0 +1,62 @@
+Section,Quantity,Value,Unit
+Input,Peak 1 theoretical area,5.0,%
+Input,Peak 2 theoretical area,95.0,%
+Input,Total theoretical area,100.0,mAU·min
+Input,Peak 1 retention time,5.0,min
+Input,Peak 2 retention time,5.135891488046083,min
+Input,Peak 1 FWHM,0.1,min
+Input,Peak 2 FWHM,0.1,min
+Input,Peak 1 symmetry (As),1.0,-
+Input,Peak 2 symmetry (As),1.0,-
+Input,Retention mode,target_resolution,
+Input,Target resolution,0.8,-
+Input,Nominal resolution (from parameters),0.7999999999999976,-
+Input,Sampling interval,0.002,min
+Input,Window start,4.0,min
+Input,Window end,6.135891488046083,min
+Input,Baseline offset,0.0,mAU
+Input,Noise SD,0.0,mAU
+Input,Noise seed,12345,
+Profile,"Actual resolution (half height, from profiles)",0.7999999789011223,-
+Profile,"Actual resolution (tangent/USP, from profiles)",0.8000094580590642,-
+Profile,Peak 1 measured FWHM,0.09999999999999964,min
+Profile,Peak 2 measured FWHM,0.10000000527471542,min
+Profile,Peak 2 measured symmetry (5 % height),0.9999999962395412,-
+Profile,Peak 2 asymmetry b/a (10 % height),1.0000000033665695,-
+Integration,Integration type,Shoulder,
+Integration,Dropline time,4.999152465304513,min
+Integration,Integration start,4.847999999999907,min
+Integration,Integration end,5.319999999999855,min
+Integration,Estimated baseline level,2.0649612959776928e-106,mAU
+Integration,Estimated noise SD,3.061511617415984e-106,mAU
+Integration,Savitzky-Golay window,13,points
+Integration,Valley depth (rel. smaller maximum),,fraction
+Integration,Shoulder slope-dip depth,0.4133306193104716,fraction
+Areas,Peak 1 theoretical area,5.0,mAU·min
+Areas,Peak 2 theoretical area,95.0,mAU·min
+Areas,Peak 1 integrated area,2.520362385607757,mAU·min
+Areas,Peak 2 integrated area,97.47808068927861,mAU·min
+Areas,Total integrated area,99.99844307488637,mAU·min
+Areas,Peak 1 area lost to peak 2 (P1→P2),2.5398009346966015,mAU·min
+Areas,Peak 1 area gained from peak 2 (P2→P1),0.06102670188023785,mAU·min
+Areas,Net transfer P1→P2,2.4787742328163636,mAU·min
+Areas,Peak 1 area outside integration limits,0.0008633815758800623,mAU·min
+Areas,Peak 2 area outside integration limits,0.0006935435377073418,mAU·min
+Areas,Peak 1 baseline/noise residual,4.440892098500626e-16,mAU·min
+Areas,Peak 2 baseline/noise residual,-4.263256414560601e-14,mAU·min
+Percent,Peak 1 theoretical % area,5.0,%
+Percent,Peak 1 integrated % area,2.520401626373642,%
+Percent,Peak 2 theoretical % area,95.0,%
+Percent,Peak 2 integrated % area,97.47959837362636,%
+Percent,Peak 1 bias (theoretical − integrated),2.479598373626358,percentage points
+Percent,Peak 2 bias (theoretical − integrated),-2.4795983736263594,percentage points
+Percent,Bias explained by net transfer,2.4787742328163636,percentage points
+Percent,"Other bias (truncation, baseline, noise, normalisation)",0.0008241408099944891,percentage points
+Methods,Perpendicular dropline: P1 integrated %,2.520401626373642,%
+Methods,Perpendicular dropline: P1 bias,2.479598373626358,percentage points
+Methods,Tangent skim: P1 integrated %,0.07730073887473739,%
+Methods,Tangent skim: P1 bias,4.9226992611252625,percentage points
+Methods,Exponential skim: P1 integrated %,1.2997238303148169,%
+Methods,Exponential skim: P1 bias,3.700276169685183,percentage points
+Methods,Zero-bias dropline (reference): P1 integrated %,4.9979433292133555,%
+Methods,Zero-bias dropline (reference): P1 bias,0.00205667078664451,percentage points

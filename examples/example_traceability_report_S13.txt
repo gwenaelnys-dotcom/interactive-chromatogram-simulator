@@ -1,0 +1,158 @@
+==============================================================================
+SINGLE CHROMATOGRAM - TRACEABILITY REPORT
+Interactive Chromatogram Simulator and Integration Explorer v1.0.0
+==============================================================================
+Created (UTC): 2026-12-15T08:37:35+00:00
+Scenario: S13 · P1 5 % · As₂ 1.0 · Rs 0.8
+Split method of the reported areas: Automatic dropline
+
+SOFTWARE
+  python: 3.13.18
+  numpy: 2.5.3
+  scipy: 1.18.1
+  pandas: 3.0.5
+  platform: Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39
+  streamlit: 1.68.0
+  plotly: 7.2.0
+
+INPUT
+  Peak 1 theoretical area                                    5 %
+  Peak 2 theoretical area                                    95 %
+  Total theoretical area                                     100 mAU·min
+  Peak 1 retention time                                      5 min
+  Peak 2 retention time                                      5.13589 min
+  Peak 1 FWHM                                                0.1 min
+  Peak 2 FWHM                                                0.1 min
+  Peak 1 symmetry (As)                                       1 -
+  Peak 2 symmetry (As)                                       1 -
+  Retention mode                                             target_resolution 
+  Target resolution                                          0.8 -
+  Nominal resolution (from parameters)                       0.8 -
+  Sampling interval                                          0.002 min
+  Window start                                               4 min
+  Window end                                                 6.13589 min
+  Baseline offset                                            0 mAU
+  Noise SD                                                   0 mAU
+  Noise seed                                                 12345 
+
+PROFILE
+  Actual resolution (half height, from profiles)             0.8 -
+  Actual resolution (tangent/USP, from profiles)             0.800009 -
+  Peak 1 measured FWHM                                       0.1 min
+  Peak 2 measured FWHM                                       0.1 min
+  Peak 2 measured symmetry (5 % height)                      1 -
+  Peak 2 asymmetry b/a (10 % height)                         1 -
+
+INTEGRATION
+  Integration type                                           Shoulder 
+  Dropline time                                              4.99915 min
+  Integration start                                          4.848 min
+  Integration end                                            5.32 min
+  Estimated baseline level                                   2.06496e-106 mAU
+  Estimated noise SD                                         3.06151e-106 mAU
+  Savitzky-Golay window                                      13 points
+  Valley depth (rel. smaller maximum)                        nan fraction
+  Shoulder slope-dip depth                                   0.413331 fraction
+
+AREAS
+  Peak 1 theoretical area                                    5 mAU·min
+  Peak 2 theoretical area                                    95 mAU·min
+  Peak 1 integrated area                                     2.52036 mAU·min
+  Peak 2 integrated area                                     97.4781 mAU·min
+  Total integrated area                                      99.9984 mAU·min
+  Peak 1 area lost to peak 2 (P1→P2)                         2.5398 mAU·min
+  Peak 1 area gained from peak 2 (P2→P1)                     0.0610267 mAU·min
+  Net transfer P1→P2                                         2.47877 mAU·min
+  Peak 1 area outside integration limits                     0.000863382 mAU·min
+  Peak 2 area outside integration limits                     0.000693544 mAU·min
+  Peak 1 baseline/noise residual                             4.44089e-16 mAU·min
+  Peak 2 baseline/noise residual                             -4.26326e-14 mAU·min
+
+PERCENT
+  Peak 1 theoretical % area                                  5 %
+  Peak 1 integrated % area                                   2.5204 %
+  Peak 2 theoretical % area                                  95 %
+  Peak 2 integrated % area                                   97.4796 %
+  Peak 1 bias (theoretical − integrated)                     2.4796 percentage points
+  Peak 2 bias (theoretical − integrated)                     -2.4796 percentage points
+  Bias explained by net transfer                             2.47877 percentage points
+  Other bias (truncation, baseline, noise, normalisation)    0.000824141 percentage points
+
+INTEGRATION METHOD COMPARISON (same baseline, limits and separation point)
+  Perpendicular dropline           Shoulder at 4.9992 min         P1    2.5204 %  bias   +2.4796 pp
+  Tangent skim                     4.9992 → 4.9400 min            P1    0.0773 %  bias   +4.9227 pp  [rider = peak 1 (leading)]
+  Exponential skim                 4.9992 → 4.8500 min            P1    1.2997 %  bias   +3.7003 pp  [rider = peak 1 (leading)]
+  Zero-bias dropline (reference)   at 5.0371 min                  P1    4.9979 %  bias   +0.0021 pp  [needs the true profiles: not achievable by an integrator]
+
+SYSTEM SUITABILITY INDICATORS (Ph. Eur. 2.2.46 definitions, simulated)
+  Resolution (half height, from profiles)      0.800      Ph. Eur. 2.2.46
+  Peak-to-valley ratio p/v                     n/a        not defined: no valley (shoulder)
+  S/N peak 1                                   ∞          noise-free
+  S/N peak 2                                   ∞          noise-free
+  Peak 1 level at S/N = 3 (LOD-equivalent)     n/a        same shape as peak 1
+  Peak 1 level at S/N = 10 (LOQ-equivalent)    n/a        same shape as peak 1
+  Peak 2 level at S/N = 3 (LOD-equivalent)     n/a        same shape as peak 2
+  Peak 2 level at S/N = 10 (LOQ-equivalent)    n/a        same shape as peak 2
+
+INTEGRATION DECISION
+  No valley between maxima. A shoulder was identified from the first derivative: the slope on one flank shows two maxima separated by a slope minimum whose depth is 41.3 % of the smaller slope maximum (threshold 5.0 %). Perpendicular dropline placed at the slope minimum (second-derivative zero crossing).
+
+CONSISTENCY CHECKS
+  Generated window area / analytical area, peak 1: 1.00000000
+  Generated window area / analytical area, peak 2: 1.00000000
+  Area lost by P1 = area gained by P2: 2.5398 = 2.5398
+  Area gained by P1 = area lost by P2: 0.0610267 = 0.0610267
+  Bias P1 + bias P2 = -1.332e-15 (should be 0)
+  Zero-bias partition time (theoretical reference, not used): 5.03714 min
+
+INTEGRATION SETTINGS
+  baseline_model: flat
+  baseline_region_fraction: 0.05
+  smoothing_fraction: 0.25
+  sg_polyorder: 3
+  min_window_points: 5
+  noise_k: 4.0
+  min_peak_height_rel: 0.001
+  valley_min_depth_rel: 0.001
+  shoulder_min_depth_rel: 0.05
+  shoulder_min_slope_rel: 0.005
+  limit_threshold_rel: 0.0001
+
+MODEL AND ASSUMPTIONS
+- Peaks: bi-Gaussian (split Gaussian). Apex at the retention time; leading SD sL, trailing SD sR.
+  y(t) = h exp(-(t-tR)^2 / (2 s^2)), s = sL for t < tR, s = sR for t >= tR.
+- Width parameter: FWHM W = sqrt(2 ln 2) (sL + sR). Area A = h sqrt(pi/2) (sL + sR).
+- Symmetry parameter: Ph. Eur. 2.2.46 symmetry factor As = W0.05/(2d) = (sL + sR)/(2 sL),
+  i.e. sR/sL = 2 As - 1 (= asymmetry factor b/a). As = 1 symmetric, < 1 fronting, > 1 tailing.
+- Peak 1: Gaussian (As = 1.0). Peak 2 area = 100 % - peak 1 area.
+- Resolution: Rs = sqrt(2 ln 2) (t2 - t1)/(W1 + W2) = 1.1774 dt/(W1 + W2) (half-height definition;
+  Ph. Eur. rounds the constant to 1.18). For bi-Gaussian peaks identical to the tangent (USP) value.
+  Target-resolution mode: t2 = t1 + Rs (W1 + W2)/1.1774.
+- Baseline: flat (offset), optional white Gaussian noise. Detector linear, no drift, no extra-column effects.
+- This is a mathematical model, NOT experimentally validated chromatographic behaviour.
+
+INTEGRATION (signal-only; theoretical profiles/areas are never used to place the dropline)
+- Baseline: median of the first/last 5% of the window (flat).
+- Noise: robust SD (1.4826 x MAD) of the baseline regions; significance factor k = 4.0.
+- Smoothing/derivatives: Savitzky-Golay (order 3); window = 0.25 x FWHM estimated from the signal
+  (>= 5 points, odd).
+- Priority 1 Valley: second local maximum with height >= max(k sd, 0.001 H) and dip (prominence)
+  >= max(0.001 x smaller maximum, k sd). Dropline at the valley minimum.
+- Priority 2 Shoulder: oriented slope (d1 on the leading flank, -d1 on the trailing flank) shows a second
+  maximum (>= max(k sd_d1, 0.005 x flank slope max)) separated by a slope minimum whose depth
+  >= 0.05 x the smaller slope maximum and >= k sd_d1. Dropline at the slope minimum (d2 = 0).
+- Priority 3 Non-integrable otherwise (no forced result).
+- Integration limits: walk outward until the smoothed corrected signal < max(k sd, 0.0001 H).
+- Areas: trapezoidal rule with exact linear interpolation at the dropline.
+- Bias: theoretical % - integrated % (percentage points); positive = underestimated.
+
+ALTERNATIVE SPLITS (reported for comparison; same baseline, limits and separation point)
+- Manual dropline: user-placed perpendicular boundary (what-if, labelled 'Manual dropline').
+- Tangent skim: straight line from the separation point (smoothed signal) touching the signal beyond the
+  rider's maximum (minimum slope towards the rider side). Exponential skim: same construction on ln(signal).
+  Rider = component without the tallest maximum; rider area = signal above the skim; parent = cluster - rider.
+
+SYSTEM SUITABILITY (Ph. Eur. 2.2.46 definitions applied to the simulated data)
+- p/v = Hp/Hv (minor-peak height / valley height above baseline, smoothed signal; valley cases only).
+- S/N = 2H/h, H = theoretical peak height, h = peak-to-peak noise of a simulated blank (independent seed
+  noise_seed + 7919) over 5 x FWHM. Levels at S/N = 3 / 10 = %area x 3/(S/N), %area x 10/(S/N).
