@@ -218,6 +218,144 @@ def scenario_parameters(base: ChromatogramParameters, scenario: dict) -> Chromat
 
 
 # ---------------------------------------------------------------------------
+# User scenarios ("My scenarios"): saved parameter sets + split method
+# ---------------------------------------------------------------------------
+SCENARIO_FILE_FORMAT = "chromatogram-simulator/user-scenarios"
+SCENARIO_FILE_VERSION = 1
+SPLIT_AUTO, SPLIT_MANUAL = "auto", "manual"
+SPLIT_CHOICES = (SPLIT_AUTO, SPLIT_MANUAL, METHOD_TANGENT, METHOD_EXPONENTIAL)
+SPLIT_LABELS = {SPLIT_AUTO: "Automatic dropline", SPLIT_MANUAL: "Manual dropline",
+                METHOD_TANGENT: METHOD_LABELS[METHOD_TANGENT], METHOD_EXPONENTIAL: METHOD_LABELS[METHOD_EXPONENTIAL]}
+
+
+def scenario_auto_name(params: ChromatogramParameters, split: str = SPLIT_AUTO, manual_time=None) -> str:
+    rs = params.nominal_resolution()
+    name = (f"P1 {params.p1_area_pct:g} % · As₂ {params.symmetry2:g} · Rs {rs:.2f} · "
+            f"FWHM {params.fwhm1:g}/{params.fwhm2:g}")
+    if split == SPLIT_MANUAL and manual_time is not None:
+        name += f" · manual {manual_time:.3f}"
+    elif split in (METHOD_TANGENT, METHOD_EXPONENTIAL):
+        name += f" · {SPLIT_LABELS[split].split()[0].lower()} skim"
+    return name
+
+
+def scenario_record(params: ChromatogramParameters, settings: IntegrationSettings, split: str = SPLIT_AUTO,
+                    manual_time: Optional[float] = None, name: str = "") -> dict:
+    """A user scenario: complete inputs plus the split method (and manual dropline position)."""
+    if split not in SPLIT_CHOICES:
+        raise ValueError(f"Unknown split method '{split}'")
+    if split == SPLIT_MANUAL and (manual_time is None or not np.isfinite(manual_time)):
+        raise ValueError("A manual-dropline scenario needs a dropline time.")
+    return {"name": name.strip() or scenario_auto_name(params, split, manual_time),
+            "params": params.to_dict(), "settings": settings.to_dict(), "split": split,
+            "manual_time": float(manual_time) if split == SPLIT_MANUAL else None}
+
+
+def simulate_scenario(rec: dict):
+    """Simulate a user scenario. Returns (result, skim) with result.label = scenario name;
+    for a manual split the result carries the manual dropline, for a skim ``skim`` is set."""
+    p = ChromatogramParameters.from_dict(rec["params"])
+    st = IntegrationSettings(**{k: v for k, v in rec.get("settings", {}).items()
+                                if k in IntegrationSettings.__dataclass_fields__})
+    r = simulate(p, st, label=rec["name"])
+    split = rec.get("split", SPLIT_AUTO)
+    if split == SPLIT_MANUAL:
+        lo = r.integ.start_time if np.isfinite(r.integ.start_time) else r.chrom.t[0]
+        hi = r.integ.end_time if np.isfinite(r.integ.end_time) else r.chrom.t[-1]
+        td = float(np.clip(rec["manual_time"], lo, hi))
+        m = with_dropline(r, td)
+        m.label = rec["name"]
+        return m, None
+    if split in (METHOD_TANGENT, METHOD_EXPONENTIAL) and r.integ.integrable:
+        return r, skim_from_integration(r.chrom.t, r.integ, split)
+    return r, None
+
+
+def scenario_row(rec: dict, r: SimulationResult, skim=None) -> dict:
+    """One comparison-table row for a simulated user scenario."""
+    b = r.balance
+    pct1 = skim.pct1 if skim is not None else b.int_pct1
+    ok = np.isfinite(pct1)
+    return {"Chromatogram": rec["name"], "Split method": SPLIT_LABELS[rec.get("split", SPLIT_AUTO)],
+            "Integration": r.integ.status_label, "P1 theo (%)": b.theo_pct1, "P1 int (%)": pct1,
+            "P2 theo (%)": b.theo_pct2, "P2 int (%)": 100.0 - pct1 if ok else np.nan,
+            "P1 bias (pp)": b.theo_pct1 - pct1 if ok else np.nan, "Actual Rs": r.actual_rs,
+            "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₂": r.params.symmetry2,
+            "Dropline (min)": (r.integ.drop_time if (r.integ.integrable and skim is None) else np.nan),
+            "P1→P2 (%)": b.pct_of_total(b.lost1) if skim is None else np.nan,
+            "P2→P1 (%)": b.pct_of_total(b.gained1) if skim is None else np.nan}
+
+
+_DIFF_FIELDS = [("p1_area_pct", "P1 area (%)"), ("symmetry2", "As₂"), ("tailing_mode", "Tailing convention"),
+                ("fwhm1", "FWHM₁ (min)"), ("fwhm2", "FWHM₂ (min)"), ("t1", "t₁ (min)"),
+                ("rt_mode", "Retention mode"), ("target_resolution", "Target Rs"), ("t2", "t₂ (min, fixed mode)"),
+                ("dt", "Sampling interval (min)"), ("baseline_offset", "Baseline offset"),
+                ("noise_sd", "Noise SD"), ("noise_seed", "Noise seed"), ("total_area", "Total area"),
+                ("auto_range", "Automatic window")]
+
+
+def scenario_differences(recs: Sequence[dict]) -> pd.DataFrame:
+    """Inputs that differ between scenarios (rows) for each scenario (columns).
+
+    Always includes t₂ and nominal Rs as obtained, and the split method if it differs."""
+    if not recs:
+        return pd.DataFrame()
+    ps = [ChromatogramParameters.from_dict(r["params"]) for r in recs]
+    rows = {}
+    for key, lab in _DIFF_FIELDS:
+        vals = [getattr(p, key) for p in ps]
+        if key == "t2":
+            continue
+        if len({json.dumps(v, default=str) for v in vals}) > 1:
+            rows[lab] = vals
+    derived = {"t₂ obtained (min)": [round(p.effective_t2(), 4) for p in ps],
+               "Nominal Rs": [round(p.nominal_resolution(), 4) for p in ps]}
+    rows.update({k: v for k, v in derived.items() if len(set(v)) > 1})
+    splits = [SPLIT_LABELS[r.get("split", SPLIT_AUTO)] + (f" @ {r['manual_time']:.4f}" if r.get("split") == SPLIT_MANUAL
+                                                          else "") for r in recs]
+    if len(set(splits)) > 1:
+        rows["Split method"] = splits
+    setts = [json.dumps(r.get("settings", {}), sort_keys=True, default=str) for r in recs]
+    if len(set(setts)) > 1:
+        rows["Integration thresholds"] = ["set " + str(sorted(set(setts)).index(x) + 1) for x in setts]
+    names = [r["name"] for r in recs]
+    cols = [n if names.count(n) == 1 else f"{n} ({i + 1})" for i, n in enumerate(names)]
+    return pd.DataFrame(rows, index=cols).T if rows else pd.DataFrame(index=["(no differences)"], columns=cols)
+
+
+def scenarios_to_json(recs: Sequence[dict]) -> str:
+    return json.dumps({"format": SCENARIO_FILE_FORMAT, "version": SCENARIO_FILE_VERSION, "app_version": APP_VERSION,
+                       "saved_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                       "scenarios": list(recs)}, indent=2, default=str)
+
+
+def scenarios_from_json(text) -> list:
+    """Parse and check a scenario file. Raises ValueError with a readable message."""
+    try:
+        d = json.loads(text)
+    except Exception as exc:
+        raise ValueError(f"Not a valid JSON file ({exc}).")
+    if not isinstance(d, dict) or d.get("format") != SCENARIO_FILE_FORMAT:
+        raise ValueError("This is not a scenario file of this application.")
+    if int(d.get("version", 0)) > SCENARIO_FILE_VERSION:
+        raise ValueError("The file was written by a newer version of the application.")
+    out = []
+    for i, r in enumerate(d.get("scenarios", [])):
+        try:
+            p = ChromatogramParameters.from_dict(r["params"])
+            probs = p.validate()
+            if probs:
+                raise ValueError(" ".join(probs))
+            st = IntegrationSettings(**{k: v for k, v in r.get("settings", {}).items()
+                                        if k in IntegrationSettings.__dataclass_fields__})
+            out.append(scenario_record(p, st, r.get("split", SPLIT_AUTO), r.get("manual_time"),
+                                       str(r.get("name", ""))))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Scenario {i + 1} ({r.get('name', '?') if isinstance(r, dict) else '?'}): {exc}")
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Peak width / resolution investigation
 # ---------------------------------------------------------------------------
 def width_sweep(base: ChromatogramParameters, settings: IntegrationSettings, scales,

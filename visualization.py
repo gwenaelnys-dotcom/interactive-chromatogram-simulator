@@ -627,16 +627,27 @@ def waterfall_figure(bal, peak: int = 1, height: int = 360) -> go.Figure:
     return fig
 
 
+def _split_summary(r, split=None):
+    """(method label, P1 bias) of a result shown with an optional skim split."""
+    if split is not None:
+        from integration_engine import METHOD_LABELS as _ML
+        return _ML[split.method], r.balance.theo_pct1 - split.pct1
+    return r.integ.status_label, r.balance.bias1
+
+
 def comparison_figure(results: Sequence, shared_axes: bool = True, ncols: int = 2,
-                      show_fills: bool = True, height_per_row: int = 330) -> go.Figure:
+                      show_fills: bool = True, height_per_row: int = 330, splits: Optional[Sequence] = None
+                      ) -> go.Figure:
+    """Small multiples. ``splits``: per result None (dropline, automatic or manual) or a SkimResult."""
     n = len(results)
+    splits = list(splits) if splits is not None else [None] * n
     ncols = max(1, min(ncols, n))
     nrows = int(np.ceil(n / ncols))
     titles = []
-    for r in results:
-        b = r.balance
-        bias = f"{b.bias1:+.3f} pp" if np.isfinite(b.bias1) else "n/a"
-        titles.append(f"<b>{r.label}</b><br><span style='font-size:11px'>{r.integ.status_label} · "
+    for r, sp in zip(results, splits):
+        meth, b1 = _split_summary(r, sp)
+        bias = f"{b1:+.3f} pp" if np.isfinite(b1) else "n/a"
+        titles.append(f"<b>{r.label}</b><br><span style='font-size:11px'>{meth} · "
                       f"Rs {r.actual_rs:.2f} · P1 bias {bias}</span>")
     # Axes are linked with 'matches' and explicit ranges (make_subplots' shared "all" axes combined with an
     # explicit x range trigger a plotly.js autorange fallback to [-1, 4]).
@@ -649,7 +660,11 @@ def comparison_figure(results: Sequence, shared_axes: bool = True, ncols: int = 
         t = c.t
         off = c.baseline_true
         first = k == 0
-        if ig.integrable and show_fills:
+        sp = splits[k]
+        if ig.integrable and show_fills and sp is not None:
+            for tr in _fill_traces(r, skim=sp, show_gain_loss=False, showlegend=False, compact=True):
+                fig.add_trace(tr, row, col)
+        elif ig.integrable and show_fills:
             for a, b, fc, nm in [(ig.start_time, ig.drop_time, F_P1, "Integrated P1"),
                                  (ig.drop_time, ig.end_time, F_P2, "Integrated P2")]:
                 xs, ys = _segment(t, c.signal, a, b)
@@ -664,11 +679,24 @@ def comparison_figure(results: Sequence, shared_axes: bool = True, ncols: int = 
         fig.add_trace(go.Scatter(x=t, y=c.signal, line=dict(color=C_SIG, width=1.8), name="Combined signal",
                                  legendgroup="sig", showlegend=first,
                                  hovertemplate="t %{x:.4f}<br>signal %{y:.3f}<extra></extra>"), row, col)
-        if ig.integrable:
+        if ig.integrable and sp is not None:
+            bx = np.interp(sp.curve_t, t, ig.raw["baseline"])
+            fig.add_trace(go.Scatter(x=sp.curve_t, y=sp.curve_y + bx, mode="lines",
+                                     line=dict(color=C_DROP, width=2, dash="dash"), name="Skim",
+                                     legendgroup="skim", showlegend=True if k == next(
+                                         i for i, q in enumerate(splits) if q is not None) else False,
+                                     hoverinfo="skip"), row, col)
+        elif ig.integrable:
             ymax = float(np.nanmax(c.signal))
+            manual = ig.status == STATUS_MANUAL
             fig.add_trace(go.Scatter(x=[ig.drop_time] * 2, y=[float(off[0]), ymax], mode="lines",
-                                     line=dict(color=C_DROP, width=2, dash="dash"), name="Dropline",
-                                     legendgroup="drop", showlegend=first,
+                                     line=dict(color=C_MANUAL if manual else C_DROP, width=2,
+                                               dash="dashdot" if manual else "dash"),
+                                     name="Manual dropline" if manual else "Dropline",
+                                     legendgroup="manual" if manual else "drop",
+                                     showlegend=k == next(i for i, q in enumerate(results)
+                                                          if q.integ.integrable and q.integ.status == ig.status
+                                                          and splits[i] is None),
                                      hovertemplate=f"Dropline {ig.drop_time:.4f} min<extra></extra>"), row, col)
     fig_h = max(420, nrows * height_per_row + 170)
     _layout(fig, fig_h, hovermode="closest")
@@ -976,9 +1004,11 @@ def chromatogram_png(r, opt: Optional[DisplayOptions] = None, dpi: int = 200, sk
     return buf.getvalue()
 
 
-def comparison_png(results: Sequence, shared_axes: bool = True, ncols: int = 2, dpi: int = 170) -> bytes:
+def comparison_png(results: Sequence, shared_axes: bool = True, ncols: int = 2, dpi: int = 170,
+                   splits: Optional[Sequence] = None) -> bytes:
     plt = _mpl()
     n = len(results)
+    splits = list(splits) if splits is not None else [None] * n
     ncols = max(1, min(ncols, n))
     nrows = int(np.ceil(n / ncols))
     fig, axes = plt.subplots(nrows, ncols, figsize=(5.2 * ncols, 3.4 * nrows), squeeze=False,
@@ -986,10 +1016,10 @@ def comparison_png(results: Sequence, shared_axes: bool = True, ncols: int = 2, 
     opt = DisplayOptions(show_gain_loss=False, show_baseline=False)
     for k, r in enumerate(results):
         ax = axes[k // ncols][k % ncols]
-        _draw_mpl(ax, r, opt, legend=(k == 0), compact=True)
-        b = r.balance
-        bias = f"{b.bias1:+.3f} pp" if np.isfinite(b.bias1) else "n/a"
-        ax.set_title(f"{r.label}\n{r.integ.status_label} · Rs {r.actual_rs:.2f} · P1 bias {bias}", fontsize=8, loc="left")
+        _draw_mpl(ax, r, opt, legend=(k == 0), compact=True, skim=splits[k])
+        meth, b1 = _split_summary(r, splits[k])
+        bias = f"{b1:+.3f} pp" if np.isfinite(b1) else "n/a"
+        ax.set_title(f"{r.label}\n{meth} · Rs {r.actual_rs:.2f} · P1 bias {bias}", fontsize=8, loc="left")
     for k in range(n, nrows * ncols):
         axes[k // ncols][k % ncols].axis("off")
     if shared_axes:
@@ -1143,7 +1173,7 @@ def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = T
     unit = f" ({fr.unit})" if fr.unit and fr.unit != "×" else ""
     fig.update_xaxes(range=[xv.min() - pad, xv.max() + pad], title_text=fr.label + unit, row=2, col=1)
     rs = tab["actual_rs"].to_numpy()
-    fig.update_yaxes(range=[0, max(2.2, float(np.nanmax(rs)) * 1.08)], title_text="Rs (actual)", row=2, col=1,
+    fig.update_yaxes(range=[0, max(2.2, (float(np.nanmax(rs)) if np.isfinite(rs).any() else 0.0) * 1.08)], title_text="Rs (actual)", row=2, col=1,
                      secondary_y=False)
     b = tab["bias1"].to_numpy()
     bmax = float(np.nanmax(np.abs(b))) if np.isfinite(b).any() else 1.0
@@ -1233,7 +1263,7 @@ def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_det
             axr.axhline(0, color=C_P1, lw=0.6, alpha=0.4)
             pad = 0.04 * (xv.max() - xv.min() or 1)
             axb.set_xlim(xv.min() - pad, xv.max() + pad)
-            axb.set_ylim(0, max(2.2, float(np.nanmax(rs)) * 1.08))
+            axb.set_ylim(0, max(2.2, (float(np.nanmax(rs)) if np.isfinite(rs).any() else 0.0) * 1.08))
             axr.set_ylim(-bmax, bmax)
             axb.set_xlabel(fr.label + unit)
             axb.set_ylabel("Rs (actual)")

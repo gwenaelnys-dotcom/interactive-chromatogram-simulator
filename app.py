@@ -31,7 +31,9 @@ from simulation_engine import (simulate, predefined_scenarios, scenario_paramete
                                chromatogram_dataframe, single_report, MonteCarloConfig, run_monte_carlo,
                                load_results, DEFAULT_MC_SEED, APP_VERSION, with_dropline, skim_results,
                                method_comparison, scan, minimum_resolution, animation_frames,
-                               ANIM_VARIABLES)
+                               ANIM_VARIABLES, scenario_record, simulate_scenario, scenario_row,
+                               scenario_differences, scenarios_to_json, scenarios_from_json, SPLIT_AUTO,
+                               SPLIT_MANUAL, SPLIT_LABELS)
 import visualization as viz
 
 APP_DIR = Path(__file__).resolve().parent
@@ -89,7 +91,7 @@ for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, v)
 st.session_state.setdefault("active_scenario", None)
 st.session_state.setdefault("scn_select", 0)
-st.session_state.setdefault("snapshots", {})
+st.session_state.setdefault("my_scn", [])          # user scenarios (records + an 'id')
 st.session_state.setdefault("mc", None)
 st.session_state.setdefault("mc_loaded_from", None)
 st.session_state.setdefault("from_mc_sim", None)
@@ -119,6 +121,106 @@ def _from_number(key):
 
 def _touch():
     st.session_state.from_mc_sim = None
+
+
+# ----- My scenarios -------------------------------------------------------------
+def _new_id():
+    import uuid
+    return uuid.uuid4().hex[:8]
+
+
+def current_record(name: str = "") -> dict:
+    """The panel's inputs plus the split method shown in the explorer."""
+    s = st.session_state
+    method = s.get("main_method", "Automatic dropline")
+    split = {"Manual dropline": SPLIT_MANUAL, "Tangent skim": METHOD_TANGENT,
+             "Exponential skim": METHOD_EXPONENTIAL}.get(method, SPLIT_AUTO)
+    td = s.get("manual_td") if split == SPLIT_MANUAL else None
+    if split == SPLIT_MANUAL and td is None:
+        split = SPLIT_AUTO
+    return scenario_record(params_from_state(), settings_from_state(), split, td, name)
+
+
+def add_my_scenario(name_key: str | None = None):
+    try:
+        rec = current_record(st.session_state.get(name_key, "") if name_key else "")
+    except ValueError as exc:
+        st.toast(f"Not added: {exc}")
+        return
+    rec["id"] = _new_id()
+    st.session_state.my_scn.append(rec)
+    sel = list(st.session_state.get("cmp_sel", []))
+    sel.append(f"my:{rec['id']}")
+    st.session_state.cmp_sel = sel
+    st.session_state.my_nav = len(st.session_state.my_scn) - 1
+    if name_key:
+        st.session_state[name_key] = ""
+    st.toast(f"Added to my scenarios: {rec['name']}")
+
+
+def load_my_scenario(uid: str):
+    rec = next((r for r in st.session_state.my_scn if r["id"] == uid), None)
+    if rec is None:
+        return
+    apply_params_to_state(ChromatogramParameters.from_dict(rec["params"]),
+                          IntegrationSettings(**{k: v for k, v in rec["settings"].items()
+                                                 if k in IntegrationSettings.__dataclass_fields__}))
+    st.session_state.main_method = SPLIT_LABELS[rec.get("split", SPLIT_AUTO)]
+    if rec.get("split") == SPLIT_MANUAL:
+        st.session_state.pending_manual = rec["manual_time"]
+    st.session_state.active_scenario = None
+    st.session_state.from_mc_sim = None
+    st.session_state.my_loaded = uid
+    st.session_state.my_nav = next(i for i, r in enumerate(st.session_state.my_scn) if r["id"] == uid)
+    _touch()
+
+
+def nav_my(step: int):
+    n = len(st.session_state.my_scn)
+    if n:
+        st.session_state.my_nav = (int(st.session_state.get("my_nav", 0)) + step) % n
+        load_my_scenario(st.session_state.my_scn[st.session_state.my_nav]["id"])
+
+
+def on_my_select():
+    i = st.session_state.my_nav
+    if 0 <= i < len(st.session_state.my_scn):
+        load_my_scenario(st.session_state.my_scn[i]["id"])
+
+
+def move_my(uid: str, step: int):
+    L = st.session_state.my_scn
+    i = next(k for k, r in enumerate(L) if r["id"] == uid)
+    j = i + step
+    if 0 <= j < len(L):
+        L[i], L[j] = L[j], L[i]
+
+
+def delete_my(uid: str):
+    st.session_state.my_scn = [r for r in st.session_state.my_scn if r["id"] != uid]
+    st.session_state.cmp_sel = [x for x in st.session_state.get("cmp_sel", []) if x != f"my:{uid}"]
+    st.session_state.my_nav = 0
+
+
+def rename_my(uid: str):
+    new = st.session_state.get(f"myname_{uid}", "").strip()
+    for r in st.session_state.my_scn:
+        if r["id"] == uid and new:
+            r["name"] = new
+
+
+def clear_my():
+    st.session_state.my_scn = []
+    st.session_state.cmp_sel = [x for x in st.session_state.get("cmp_sel", []) if not x.startswith("my:")]
+
+
+def import_my(recs: list, replace: bool):
+    for r in recs:
+        r["id"] = _new_id()
+    if replace:
+        clear_my()
+    st.session_state.my_scn.extend(recs)
+    st.session_state.cmp_sel = list(st.session_state.get("cmp_sel", [])) + [f"my:{r['id']}" for r in recs]
 
 
 def reset_parameters():
@@ -362,6 +464,9 @@ with st.sidebar:
     c1.button("◀ Scenario", on_click=nav_scenario, args=(-1,), width="stretch", help="Previous predefined scenario")
     c2.button("Scenario ▶", on_click=nav_scenario, args=(1,), width="stretch", help="Next predefined scenario")
     st.button("Reset parameters", on_click=reset_parameters, width="stretch", type="primary")
+    st.button("➕ Add to my scenarios", on_click=add_my_scenario, width="stretch", key="add_my_sidebar",
+              help="Save the current parameters and split method (automatic/manual dropline or skim) to *My "
+                   "scenarios* in the Scenario Comparison tab, and add them to the comparison.")
 
     with st.expander("Peak 1 · Gaussian", expanded=True):
         synced(st, "Peak 1 theoretical area (%)", "p_area1", "%.4f")
@@ -646,7 +751,13 @@ with TAB_EXPLORER:
     else:
         r_auto = RESULT
         st.session_state.setdefault("main_method", M_AUTO)
-        mcol, ncol = st.columns([3.2, 3])
+        mcol, ncol, acol = st.columns([3.2, 1.7, 1.3])
+        with acol.popover("➕ Add to my scenarios", width="stretch"):
+            st.text_input("Name (optional)", key="my_name_explorer", placeholder="automatic name if empty")
+            st.button("Add", key="add_my_explorer", on_click=add_my_scenario, args=("my_name_explorer",),
+                      type="primary", width="stretch")
+            st.caption("Saves the panel parameters, integration thresholds and the split method shown "
+                       "(with the manual dropline position) for the Scenario Comparison tab.")
         method = mcol.segmented_control(
             "Split method shown", SPLIT_OPTIONS, key="main_method", required=True,
             help="Automatic dropline: the integrator's decision. Manual dropline: move the boundary yourself "
@@ -665,6 +776,9 @@ with TAB_EXPLORER:
             lo, hi, step = manual_bounds(r_auto)
             cur_td = st.session_state.get("manual_td")
             hkey = st.session_state.hist["key"]
+            if st.session_state.get("pending_manual") is not None:      # loaded from a saved scenario
+                cur_td = st.session_state.pop("pending_manual")
+                st.session_state.manual_for = hkey
             if st.session_state.get("manual_for") != hkey and not st.session_state.get("manual_keep", False):
                 cur_td = None          # parameters changed: start again from the automatic dropline
             st.session_state.manual_for = hkey
@@ -908,19 +1022,30 @@ def scenario_overview(base_dict, settings_dict):
     return pd.DataFrame(rows)
 
 
-def add_snapshot():
-    name = st.session_state.get("snap_name", "").strip() or f"Snapshot {len(st.session_state.snapshots) + 1}"
-    st.session_state.snapshots[name] = {"params": params_from_state().to_dict(),
-                                        "settings": settings_from_state().to_dict()}
-    sel = list(st.session_state.get("cmp_sel", []))
-    if f"★ {name}" not in sel:
-        sel.append(f"★ {name}")
-    st.session_state.cmp_sel = sel
+def _my_by_id():
+    return {r["id"]: r for r in st.session_state.my_scn}
 
 
-def clear_snapshots():
-    st.session_state.snapshots = {}
-    st.session_state.cmp_sel = [x for x in st.session_state.get("cmp_sel", []) if not x.startswith("★")]
+def _cmp_label(opt):
+    if opt.startswith("my:"):
+        r = _my_by_id().get(opt[3:])
+        return f"★ {r['name']}" if r else opt
+    return opt
+
+
+def _cmp_record(opt):
+    """Scenario record of a comparison option (predefined scenarios use the panel's other inputs)."""
+    if opt.startswith("my:"):
+        return _my_by_id()[opt[3:]]
+    sc = next(s for s in SCENARIOS if s["label"] == opt)
+    return scenario_record(scenario_parameters(PARAMS, sc), SETTINGS, SPLIT_AUTO, name=sc["label"])
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def cached_scenario(rec_json: str):
+    rec = json.loads(rec_json)
+    r, sk = simulate_scenario(rec)
+    return r, sk
 
 
 with TAB_SCN:
@@ -971,50 +1096,116 @@ with TAB_SCN:
                            file_name="scenario_overview.csv", mime="text/csv", on_click="ignore")
 
     st.divider()
+    st.markdown("#### My scenarios")
+    my = st.session_state.my_scn
+    st.markdown("<span class='small-note'>Your own saved cases: complete parameter sets, integration thresholds "
+                "and the split method (automatic or manual dropline, tangent or exponential skim). Add one with "
+                "<b>➕ Add to my scenarios</b> in the sidebar or the Interactive Explorer. Loading a scenario puts "
+                "it back into the parameter panel. Save the list to a file to keep it or share it.</span>",
+                unsafe_allow_html=True)
+    a1, a2, a3 = st.columns([3, 1.4, 1.2])
+    a1.text_input("Name for the current parameters", key="my_name_tab", label_visibility="collapsed",
+                  placeholder="Name for the current parameters (optional), e.g. Rs 1.0, wide peak 2")
+    a2.button("➕ Add current parameters", on_click=add_my_scenario, args=("my_name_tab",), width="stretch",
+              key="add_my_tab")
+    a3.button("Clear all", on_click=clear_my, width="stretch", disabled=not my, key="clear_my")
+    if my:
+        st.session_state.setdefault("my_nav", 0)
+        if not 0 <= st.session_state.my_nav < len(my):
+            st.session_state.my_nav = 0
+        m1, m2, m3 = st.columns([1, 6, 1])
+        m1.button("◀ Previous", on_click=nav_my, args=(-1,), width="stretch", key="my_prev")
+        m2.selectbox("My scenario", list(range(len(my))), key="my_nav", on_change=on_my_select,
+                     format_func=lambda i: f"{i + 1}. {my[i]['name']} · {SPLIT_LABELS[my[i].get('split', SPLIT_AUTO)]}"
+                     if i < len(my) else "", label_visibility="collapsed")
+        m3.button("Next ▶", on_click=nav_my, args=(1,), width="stretch", key="my_next")
+        loaded = st.session_state.get("my_loaded")
+        if loaded in _my_by_id():
+            rec = _my_by_id()[loaded]
+            same = (rec["params"] == PARAMS.to_dict()
+                    and rec["settings"] == json.loads(json.dumps(SETTINGS.to_dict(), default=str)))
+            st.caption(f"Panel loaded from **{rec['name']}**" + ("" if same else " · *modified since loading*"))
+        with st.expander(f"Manage my scenarios ({len(my)})", expanded=len(my) <= 6):
+            for i, rec in enumerate(my):
+                uid = rec["id"]
+                st.session_state.setdefault(f"myname_{uid}", rec["name"])
+                c = st.columns([4.2, 1.9, 0.6, 0.6, 0.9, 0.6])
+                c[0].text_input("Name", key=f"myname_{uid}", on_change=rename_my, args=(uid,),
+                                label_visibility="collapsed")
+                split = SPLIT_LABELS[rec.get("split", SPLIT_AUTO)]
+                if rec.get("split") == SPLIT_MANUAL:
+                    split += f" @ {rec['manual_time']:.4f}"
+                c[1].caption(split)
+                c[2].button("↑", key=f"myup_{uid}", on_click=move_my, args=(uid, -1), disabled=i == 0,
+                            help="Move up")
+                c[3].button("↓", key=f"mydn_{uid}", on_click=move_my, args=(uid, 1), disabled=i == len(my) - 1,
+                            help="Move down")
+                c[4].button("Load", key=f"myld_{uid}", on_click=load_my_scenario, args=(uid,),
+                            help="Put these parameters and this split method into the panel and the explorer")
+                c[5].button("🗑", key=f"mydel_{uid}", on_click=delete_my, args=(uid,), help="Delete")
+    f1, f2 = st.columns([1, 2])
+    f1.download_button("Save my scenarios (JSON)", data=scenarios_to_json(
+        [{k: v for k, v in r.items() if k != "id"} for r in my]).encode(),
+        file_name="my_chromatogram_scenarios.json", mime="application/json", disabled=not my,
+        on_click="ignore", width="stretch")
+    with f2.popover("Load scenarios from a file", width="stretch"):
+        up = st.file_uploader("Scenario file (.json)", type=["json"], key="my_upload")
+        how = st.radio("When loading", ["Add to my scenarios", "Replace my scenarios"], key="my_import_mode",
+                       horizontal=True)
+        if up is not None:
+            try:
+                recs = scenarios_from_json(up.getvalue().decode("utf-8"))
+                st.success(f"{len(recs)} scenario(s) read: " + ", ".join(r["name"] for r in recs[:5])
+                           + (" …" if len(recs) > 5 else ""))
+                st.button("Import", type="primary", on_click=import_my, args=(recs, how.startswith("Replace")),
+                          key="my_import_btn")
+            except (ValueError, UnicodeDecodeError) as exc:
+                st.error(f"Cannot load this file: {exc}")
+
+    st.divider()
     st.markdown("#### Side-by-side comparison")
-    options = [s["label"] for s in SCENARIOS] + [f"★ {k}" for k in st.session_state.snapshots]
+    options = [s["label"] for s in SCENARIOS] + [f"my:{r['id']}" for r in my]
     st.session_state.setdefault("cmp_sel", [SCENARIOS[i]["label"] for i in (3, 4, 5)])
     st.session_state.cmp_sel = [x for x in st.session_state.cmp_sel if x in options]
     c1, c2, c3, c4 = st.columns([4, 1.4, 1, 1])
-    c1.multiselect("Chromatograms to compare (predefined scenarios use the panel's widths/acquisition; "
-                   "★ = saved snapshots of complete parameter sets)", options, key="cmp_sel")
+    c1.multiselect("Chromatograms to compare (★ = my scenarios, complete parameter sets with their split method; "
+                   "predefined scenarios use the panel's widths, acquisition and thresholds)", options,
+                   key="cmp_sel", format_func=_cmp_label)
     ncols = c2.number_input("Columns", 1, 4, value=2, step=1, key="cmp_cols")
     shared = c3.toggle("Shared axes", value=True, key="cmp_shared")
     fills = c4.toggle("Area fills", value=True, key="cmp_fills")
-    s1, s2, s3 = st.columns([3, 1.4, 1.2])
-    s1.text_input("Snapshot name", key="snap_name", placeholder="e.g. Rs 1.0, wide peak 2",
-                  label_visibility="collapsed")
-    s2.button("Add current parameters as snapshot", on_click=add_snapshot, width="stretch")
-    s3.button("Clear snapshots", on_click=clear_snapshots, width="stretch")
+    q1, q2, _ = st.columns([1.3, 1.3, 3])
+    q1.button("Compare all my scenarios", disabled=not my, width="stretch", key="cmp_all_my",
+              on_click=lambda: st.session_state.update(cmp_sel=[f"my:{r['id']}" for r in st.session_state.my_scn]))
+    q2.button("Clear selection", width="stretch", key="cmp_clear",
+              on_click=lambda: st.session_state.update(cmp_sel=[]))
     sel = st.session_state.cmp_sel
     if len(sel) >= 1:
-        cmp_results = []
-        for lab in sel:
-            if lab.startswith("★"):
-                snap = st.session_state.snapshots[lab[2:]]
-                cmp_results.append(simulate(ChromatogramParameters(**snap["params"]),
-                                            IntegrationSettings(**snap["settings"]), label=lab))
-            else:
-                sc = next(s for s in SCENARIOS if s["label"] == lab)
-                cmp_results.append(simulate(scenario_parameters(PARAMS, sc), SETTINGS, label=sc["label"]))
-        show_plot(viz.comparison_figure(cmp_results, shared_axes=shared, ncols=int(ncols), show_fills=fills),
-                  "cmp_chart")
-        ct = pd.DataFrame([{
-            "Chromatogram": r.label, "P1 theo (%)": r.balance.theo_pct1, "P1 int (%)": r.balance.int_pct1,
-            "P2 theo (%)": r.balance.theo_pct2, "P2 int (%)": r.balance.int_pct2,
-            "P1 bias (pp)": r.balance.bias1, "Integration": r.integ.status_label, "Actual Rs": r.actual_rs,
-            "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₂": r.params.symmetry2,
-            "Dropline (min)": r.integ.drop_time if r.integ.integrable else np.nan,
-            "P1→P2 (%)": r.balance.pct_of_total(r.balance.lost1),
-            "P2→P1 (%)": r.balance.pct_of_total(r.balance.gained1)} for r in cmp_results])
+        recs = [_cmp_record(o) for o in sel]
+        sims = []
+        for o, rec in zip(sel, recs):
+            r, sk = cached_scenario(json.dumps({k: v for k, v in rec.items() if k != "id"}, sort_keys=True,
+                                               default=str))
+            r.label = _cmp_label(o)
+            sims.append((r, sk))
+        cmp_results, cmp_splits = [x[0] for x in sims], [x[1] for x in sims]
+        show_plot(viz.comparison_figure(cmp_results, shared_axes=shared, ncols=int(ncols), show_fills=fills,
+                                        splits=cmp_splits), "cmp_chart")
+        ct = pd.DataFrame([scenario_row(dict(rec, name=_cmp_label(o)), r, sk)
+                           for o, rec, (r, sk) in zip(sel, recs, sims)])
         ct_show = ct.copy()
         for c in ct_show.columns:
-            if c not in ("Chromatogram", "Integration"):
+            if c not in ("Chromatogram", "Integration", "Split method"):
                 ct_show[c] = [f"{v:.4f}" if np.isfinite(v) else "—" for v in ct_show[c].astype(float)]
         st.dataframe(ct_show, width="stretch", hide_index=True)
+        if len(sel) >= 2:
+            with st.expander("What differs between the selected chromatograms", expanded=True):
+                diff = scenario_differences([dict(rec, name=_cmp_label(o)) for o, rec in zip(sel, recs)])
+                st.dataframe(diff.astype(str), width="stretch")
         d1, d2, _ = st.columns([1, 1, 3])
         d1.download_button("Comparison PNG",
-                           data=lambda res=cmp_results, sh=shared, nc=int(ncols): viz.comparison_png(res, sh, nc),
+                           data=lambda res=cmp_results, sh=shared, nc=int(ncols), sp=cmp_splits:
+                           viz.comparison_png(res, sh, nc, splits=sp),
                            file_name="comparison.png", mime="image/png", on_click="ignore", width="stretch")
         d2.download_button("Comparison table CSV", data=ct.to_csv(index=False).encode(),
                            file_name="comparison.csv", mime="text/csv", on_click="ignore", width="stretch")

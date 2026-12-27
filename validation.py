@@ -35,7 +35,9 @@ from integration_engine import METHOD_DROPLINE, METHOD_TANGENT, METHOD_EXPONENTI
 from analysis_engine import dropline_position_scan, peak_to_valley, signal_to_noise, blank_noise
 from simulation_engine import (simulate, MonteCarloConfig, _batch, software_versions, with_dropline,
                                skim_results, scan, minimum_resolution, animation_frames,
-                               animation_parameters)
+                               animation_parameters, scenario_record, simulate_scenario, scenarios_to_json,
+                               scenarios_from_json, scenario_differences, SPLIT_AUTO, SPLIT_MANUAL,
+                               SCENARIO_FILE_FORMAT)
 
 LINES = []
 FAILURES = []
@@ -368,6 +370,59 @@ def animation_checks():
         log(f"  (export checks skipped: {exc})")
 
 
+def scenario_checks():
+    """User scenarios: record, re-simulation, file round trip, differences."""
+    import json as _json
+    log("")
+    log("Case: user scenarios (My scenarios)")
+    st = IntegrationSettings()
+    p = ChromatogramParameters(p1_area_pct=5.0, target_resolution=1.0, symmetry2=1.2)
+    r = simulate(p, st)
+    recs = [scenario_record(p, st), scenario_record(p, st, SPLIT_MANUAL, r.integ.drop_time + 0.02, "manual"),
+            scenario_record(p.copy(tailing_mode=TAILING_CONSTANT_LEADING, noise_sd=0.5), st, METHOD_TANGENT),
+            scenario_record(p, IntegrationSettings(valley_min_depth_rel=0.01), METHOD_EXPONENTIAL, name="exp")]
+    back = scenarios_from_json(scenarios_to_json(recs))
+    check("Scenario file: save and load give identical scenarios (4 split methods / settings)", back == recs)
+    a, _ = simulate_scenario(recs[0])
+    m, _ = simulate_scenario(recs[1])
+    ref = with_dropline(r, r.integ.drop_time + 0.02)
+    check("Automatic scenario reproduces the explorer result", a.balance.int_pct1 == r.balance.int_pct1)
+    check("Manual-dropline scenario reproduces the manual what-if result",
+          m.integ.drop_time == ref.integ.drop_time and m.balance.int_pct1 == ref.balance.int_pct1,
+          f"dropline {m.integ.drop_time:.4f} min, P1 {m.balance.int_pct1:.4f} %")
+    t_r, t_sk = simulate_scenario(recs[2])
+    direct = simulate(ChromatogramParameters.from_dict(recs[2]["params"]), st)
+    sk_ref = skim_results(direct)[METHOD_TANGENT]
+    check("Skim scenario reproduces the skim split (tailing convention and noise stored)",
+          t_sk is not None and abs(t_sk.pct1 - sk_ref.pct1) < 1e-12 and t_r.params.noise_sd == 0.5
+          and t_r.params.tailing_mode == TAILING_CONSTANT_LEADING)
+    far = dict(recs[1], manual_time=1e6)
+    mf, _ = simulate_scenario(far)
+    check("Manual time outside the integration limits is clipped to them",
+          abs(mf.integ.drop_time - r.integ.end_time) <= r.chrom.dt)
+    bad = [("not JSON", "{"), ("other JSON", _json.dumps({"a": 1})),
+           ("invalid parameters", _json.dumps({"format": SCENARIO_FILE_FORMAT, "version": 1,
+                                               "scenarios": [{"params": {"p1_area_pct": 120}}]})),
+           ("newer file version", _json.dumps({"format": SCENARIO_FILE_FORMAT, "version": 99, "scenarios": []})),
+           ("manual without time", _json.dumps({"format": SCENARIO_FILE_FORMAT, "version": 1,
+                                                "scenarios": [{"params": {}, "split": "manual"}]}))]
+    rejected = 0
+    for _, txt in bad:
+        try:
+            scenarios_from_json(txt)
+        except ValueError:
+            rejected += 1
+    check("Scenario file: malformed or invalid files are rejected with a message", rejected == len(bad),
+          f"{rejected}/{len(bad)} rejected")
+    d = scenario_differences([recs[0], recs[1]])
+    check("Differences table: only the split method differs between an automatic and a manual copy",
+          list(d.index) == ["Split method"])
+    d = scenario_differences([recs[0], recs[2], recs[3]])
+    need = {"Tailing convention", "Noise SD", "Split method", "Integration thresholds", "t₂ obtained (min)"}
+    check("Differences table lists tailing convention, noise, split, thresholds and derived t₂",
+          need <= set(d.index) and "P1 area (%)" not in d.index, ", ".join(d.index))
+
+
 def main():
     log("=" * 78)
     log("SCIENTIFIC VALIDATION REPORT - Chromatogram Simulator and Integration Explorer")
@@ -467,6 +522,7 @@ def main():
 
     extended_checks()
     animation_checks()
+    scenario_checks()
 
     log("")
     log("=" * 78)

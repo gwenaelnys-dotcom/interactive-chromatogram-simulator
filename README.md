@@ -42,7 +42,7 @@ python simulation_engine.py --n 1000000 --seed 20261211 --out mc_results/my_run 
 | `simulation_engine.py` | Single simulation, 27 scenarios, width sweeps, method comparison, Rs × area × As₂ scans and minimum-Rs search, batched Monte Carlo, traceability reports, CLI |
 | `visualization.py` | Plotly figures and matplotlib PNG export |
 | `validation.py` | Validation suite for section 14 of the specification |
-| `validation_report.txt` | Output of the last validation run (291 checks, all passed) |
+| `validation_report.txt` | Output of the last validation run (299 checks, all passed) |
 | `examples/` | Example exports: PNG (dropline and tangent skim), chromatogram CSV, results CSV, traceability report, minimum-Rs requirement table |
 | `mc_results/run_reference_n1000000_seed20261211/` | Summary, configuration and traceability report of the reference Monte Carlo run of 1,000,000 chromatograms (the per-simulation CSVs are not in the repository; see section 7) |
 
@@ -118,9 +118,21 @@ Below the chart:
 
 **Tab 2, Scenario Comparison**: previous/next/selector over the 27 scenarios (P1 area 2, 5,
 10 % × As₂ 0.8, 1.0, 1.2 × Rs 0.8, 1.0, 1.5), the current scenario card, and a table of all 27
-scenarios. Side-by-side comparison of any scenarios and **snapshots** of complete parameter
-sets (for example to compare different widths), with shared axes by default, a results table,
-and PNG/CSV export.
+scenarios.
+
+* **My scenarios**: your own cases instead of (or as well as) the predefined ones. **➕ Add to my
+  scenarios** (sidebar, Interactive Explorer, or this tab, with an optional name; otherwise a
+  name is generated from P1 %, As₂, Rs and widths) stores the complete parameter set, the
+  integration thresholds and the split method shown in the explorer: automatic dropline,
+  manual dropline (with its position), tangent or exponential skim. Step through them with
+  Previous/Next or the selector (each loads into the panel and the explorer), rename, reorder,
+  load or delete them, and **save the list as a JSON file** to keep it between sessions or
+  share it; **Load scenarios from a file** adds to or replaces the list (the file is checked
+  and invalid scenarios are refused with a message).
+* **Side-by-side comparison** of any mix of predefined scenarios and my scenarios (each shown
+  with its own split method), shared axes by default, a results table, a **"What differs"**
+  table listing only the inputs that differ between the selected chromatograms (including
+  split method, tailing convention and thresholds), and PNG/CSV export.
 
 **Tab 3, Peak Width & Resolution**: scale the peak 1 and/or peak 2 widths. **Mode A** keeps the
 retention times, so the actual Rs changes. **Mode B** keeps the target Rs, so t₂ moves.
@@ -344,9 +356,11 @@ For each case it checks the following, as independently of the implementation as
   FWHM × As with an unchanged leading σ (constant leading), Rs falling strictly with As, exact
   area, Rs = target in target mode, and default results unchanged from v1.1;
 * animation: common time axis, each frame identical to a direct simulation, Rs × width scale
-  constant at fixed tR, Rs following an animated target, and the GIF / MP4 / Plotly frame counts.
+  constant at fixed tR, Rs following an animated target, and the GIF / MP4 / Plotly frame counts;
+* my scenarios: file round trip, re-simulation identical to the explorer for every split
+  method, clipping of a manual time, rejection of malformed files, and the differences table.
 
-The current status is **291/291 checks passed** (`validation_report.txt`).
+The current status is **299/299 checks passed** (`validation_report.txt`).
 
 ## 9. Assumptions and limitations
 
