@@ -1,16 +1,16 @@
 ==============================================================================
 MONTE CARLO SIMULATION - TRACEABILITY REPORT
-Interactive Chromatogram Simulator and Integration Explorer v1.0.0
+Interactive Chromatogram Simulator and Integration Explorer v1.3.0
 ==============================================================================
-Created (UTC): 2026-12-11T06:35:27+00:00
-Runtime: 124.9 s
+Created (UTC): 2026-12-27T07:35:26+00:00
+Runtime: 115.3 s
 
 SOFTWARE
   python: 3.13.18
   numpy: 2.5.3
   scipy: 1.18.1
   pandas: 3.0.5
-  platform: Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39
+  platform: Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39
   streamlit: 1.68.0
   plotly: 7.2.0
 
@@ -39,6 +39,9 @@ MODEL AND ASSUMPTIONS
 - Symmetry parameter: Ph. Eur. 2.2.46 symmetry factor As = W0.05/(2d) = (sL + sR)/(2 sL),
   i.e. sR/sL = 2 As - 1 (= asymmetry factor b/a). As = 1 symmetric, < 1 fronting, > 1 tailing.
 - Peak 1: Gaussian (As = 1.0). Peak 2 area = 100 % - peak 1 area.
+- Tailing convention (peak 2): constant FWHM (default; Monte Carlo always) keeps the entered FWHM, so Rs
+  does not depend on As; constant leading half-width keeps sL = W/(2 sqrt(2 ln 2)), sR = (2 As - 1) sL,
+  actual FWHM = W As, so Rs falls with tailing at fixed retention times.
 - Resolution: Rs = sqrt(2 ln 2) (t2 - t1)/(W1 + W2) = 1.1774 dt/(W1 + W2) (half-height definition;
   Ph. Eur. rounds the constant to 1.18). For bi-Gaussian peaks identical to the tangent (USP) value.
   Target-resolution mode: t2 = t1 + Rs (W1 + W2)/1.1774.
@@ -58,7 +61,19 @@ INTEGRATION (signal-only; theoretical profiles/areas are never used to place the
 - Priority 3 Non-integrable otherwise (no forced result).
 - Integration limits: walk outward until the smoothed corrected signal < max(k sd, 0.0001 H).
 - Areas: trapezoidal rule with exact linear interpolation at the dropline.
-- Bias: theoretical % - integrated % (percentage points); positive = underestimated.
+- Bias: integrated % - theoretical % (percentage points); negative = underestimated (a peak missing
+  1 % of its share has a bias of -1 pp), positive = overestimated.
+
+ALTERNATIVE SPLITS (reported for comparison; same baseline, limits and separation point)
+- Manual dropline: user-placed perpendicular boundary (what-if, labelled 'Manual dropline').
+- Tangent skim: straight line from the separation point (smoothed signal) touching the signal beyond the
+  rider's maximum (minimum slope towards the rider side). Exponential skim: same construction on ln(signal).
+  Rider = component without the tallest maximum; rider area = signal above the skim; parent = cluster - rider.
+
+SYSTEM SUITABILITY (Ph. Eur. 2.2.46 definitions applied to the simulated data)
+- p/v = Hp/Hv (minor-peak height / valley height above baseline, smoothed signal; valley cases only).
+- S/N = 2H/h, H = theoretical peak height, h = peak-to-peak noise of a simulated blank (independent seed
+  noise_seed + 7919) over 5 x FWHM. Levels at S/N = 3 / 10 = %area x 3/(S/N), %area x 10/(S/N).
 
 NUMERICAL CONSISTENCY CHECKS
   Max |I1 - (T1 - lost1 + gained1 - outside1 + residual1)|: 1.421e-14 mAU*min
@@ -74,58 +89,58 @@ SUMMARY
   Valley (% of all)                             97.0559
   Shoulder (n)                                  21,099
   Shoulder (% of all)                           2.1099
-  All integrated: mean P1 bias (pp)             -0.1077
+  All integrated: mean P1 bias (pp)             0.1077
   All integrated: SD P1 bias (pp)               1.0062
-  All integrated: median P1 bias (pp)           0.0004
+  All integrated: median P1 bias (pp)           -0.0004
   All integrated: mean |P1 bias| (pp)           0.3767
   All integrated: 95th pct |P1 bias| (pp)       1.9609
   All integrated: max |P1 bias| (pp)            12.7255
-  Valley: mean P1 bias (pp)                     -0.1256
+  Valley: mean P1 bias (pp)                     0.1256
   Valley: SD P1 bias (pp)                       0.8733
-  Valley: median P1 bias (pp)                   0.0003
+  Valley: median P1 bias (pp)                   -0.0003
   Valley: mean |P1 bias| (pp)                   0.3215
   Valley: 95th pct |P1 bias| (pp)               1.5959
   Valley: max |P1 bias| (pp)                    12.0063
-  Shoulder: mean P1 bias (pp)                   0.7137
+  Shoulder: mean P1 bias (pp)                   -0.7137
   Shoulder: SD P1 bias (pp)                     3.4374
-  Shoulder: median P1 bias (pp)                 1.0648
+  Shoulder: median P1 bias (pp)                 -1.0648
   Shoulder: mean |P1 bias| (pp)                 2.9164
   Shoulder: 95th pct |P1 bias| (pp)             5.9662
   Shoulder: max |P1 bias| (pp)                  12.7255
 
 BY RESOLUTION (bias statistics among successfully integrated simulations only)
 resolution_group     n  success_rate_pct  valley_pct  shoulder_pct  n_integrated  mean_bias1_pp  sd_bias1_pp  mean_abs_bias1_pp
-    (0.799, 0.9] 83083           95.6537     80.7084       14.9453         79472        -0.4386       2.8481             2.0444
-      (0.9, 1.0] 83698           97.8626     91.4012        6.4613         81909        -0.2503       1.6543             1.1229
-      (1.0, 1.1] 83427           98.8025     96.4436        2.3589         82428        -0.1885       0.9697             0.6247
-      (1.1, 1.2] 83092           99.4308     98.4295        1.0013         82619        -0.1414       0.5754             0.3516
-      (1.2, 1.3] 83551           99.6709     99.2711        0.3998         83276        -0.1036       0.3414             0.1996
-      (1.3, 1.4] 82801           99.7452     99.6051        0.1401         82590        -0.0720       0.2060             0.1152
-      (1.4, 1.5] 83638           99.7740     99.7453        0.0287         83449        -0.0470       0.1233             0.0659
-      (1.5, 1.6] 83413           99.7734     99.7734        0.0000         83224        -0.0299       0.0746             0.0381
-      (1.6, 1.7] 83816           99.8091     99.8091        0.0000         83656        -0.0182       0.0441             0.0217
-      (1.7, 1.8] 83311           99.8380     99.8380        0.0000         83176        -0.0110       0.0259             0.0125
-      (1.8, 1.9] 82920           99.8239     99.8239        0.0000         82774        -0.0063       0.0148             0.0071
-      (1.9, 2.0] 83250           99.8018     99.8018        0.0000         83085        -0.0036       0.0083             0.0040
+    (0.799, 0.9] 83083           95.6537     80.7084       14.9453         79472         0.4386       2.8481             2.0444
+      (0.9, 1.0] 83698           97.8626     91.4012        6.4613         81909         0.2503       1.6543             1.1229
+      (1.0, 1.1] 83427           98.8025     96.4436        2.3589         82428         0.1885       0.9697             0.6247
+      (1.1, 1.2] 83092           99.4308     98.4295        1.0013         82619         0.1414       0.5754             0.3516
+      (1.2, 1.3] 83551           99.6709     99.2711        0.3998         83276         0.1036       0.3414             0.1996
+      (1.3, 1.4] 82801           99.7452     99.6051        0.1401         82590         0.0720       0.2060             0.1152
+      (1.4, 1.5] 83638           99.7740     99.7453        0.0287         83449         0.0470       0.1233             0.0659
+      (1.5, 1.6] 83413           99.7734     99.7734        0.0000         83224         0.0299       0.0746             0.0381
+      (1.6, 1.7] 83816           99.8091     99.8091        0.0000         83656         0.0182       0.0441             0.0217
+      (1.7, 1.8] 83311           99.8380     99.8380        0.0000         83176         0.0110       0.0259             0.0125
+      (1.8, 1.9] 82920           99.8239     99.8239        0.0000         82774         0.0063       0.0148             0.0071
+      (1.9, 2.0] 83250           99.8018     99.8018        0.0000         83085         0.0036       0.0083             0.0040
 
 BY PEAK 2 SYMMETRY
- symmetry2_group      n  success_rate_pct  valley_pct  shoulder_pct  n_integrated  mean_bias1_pp  sd_bias1_pp  mean_abs_bias1_pp
-          0.7000 124868           97.6623     91.7209        5.9415        121949        -0.7724       2.0347             1.1551
-          0.8000 125150           98.5697     94.5721        3.9976        123360        -0.3161       1.3469             0.6612
-          0.9000 124930           99.1923     96.4748        2.7175        123921        -0.1033       0.9027             0.3982
-          1.0000 124857           99.4898     97.7807        1.7092        124220         0.0014       0.5935             0.2510
-          1.1000 124908           99.5589     98.5349        1.0240        124357         0.0506       0.4195             0.1784
-          1.2000 125651           99.5917     98.9359        0.6558        125138         0.0771       0.3280             0.1449
-          1.3000 124866           99.6332     99.1775        0.4557        124408         0.0908       0.2779             0.1277
-          1.4000 124770           99.6273     99.2458        0.3815        124305         0.0946       0.2459             0.1159
+symmetry2_group      n  success_rate_pct  valley_pct  shoulder_pct  n_integrated  mean_bias1_pp  sd_bias1_pp  mean_abs_bias1_pp
+            0.7 124868           97.6623     91.7209        5.9415        121949         0.7724       2.0347             1.1551
+            0.8 125150           98.5697     94.5721        3.9976        123360         0.3161       1.3469             0.6612
+            0.9 124930           99.1923     96.4748        2.7175        123921         0.1033       0.9027             0.3982
+            1.0 124857           99.4898     97.7807        1.7092        124220        -0.0014       0.5935             0.2510
+            1.1 124908           99.5589     98.5349        1.0240        124357        -0.0506       0.4195             0.1784
+            1.2 125651           99.5917     98.9359        0.6558        125138        -0.0771       0.3280             0.1449
+            1.3 124866           99.6332     99.1775        0.4557        124408        -0.0908       0.2779             0.1277
+            1.4 124770           99.6273     99.2458        0.3815        124305        -0.0946       0.2459             0.1159
 
 OUTPUT FILES (SHA-256)
-  mc_successful.csv  f4224bc2477b776ab2b0bdb5d06c527262c67420119b8a8400973ec33ee24ca7
+  mc_successful.csv  704344e9711459f4e589bd89b6379b017e8c420e6277fb3fb100d1dd59013c38
   mc_rejected.csv  00ab5a3dd7f22ea22b411f6653194d6e5f20cf17c8da0eed4928cdad533567c5
-  mc_summary.csv  7b448881bcc2245834b40ee84aa0a854a644e1272bfaa27a2775239127a8189d
-  mc_by_resolution.csv  dd3f6bc30c0d5261538482f48a7ed8f648097904036949823fbabdb5d92a5fab
-  mc_by_symmetry.csv  d8843227bdb2c767e42dff13cb148f453ff4c2401a9df539dc435613614bd970
-  mc_config.json  cda4069312e59f41e4a88af4f5c727bdd78f9ffdc194d23a9fab095f7c91d71a
+  mc_summary.csv  d783846762e7fd793a5626939e879d0d51aae6d6b82cd1488bdbfbe88406c8d9
+  mc_by_resolution.csv  b52e6fb9203a9e39f16a5099672153a8296af96b32b4449e0d9d4696fb651a07
+  mc_by_symmetry.csv  c5e63db1b40e0579de4f93cc80af8c90650f1f81eccafb20a05e7d2dc03f5d70
+  mc_config.json  5b5fd3339e703b69ae21eace6eb5cb4de1cf018de9d6f5ec312b44c9061bae88
 
 Reason codes for non-integrable simulations:
   1: No peak exceeds the detection threshold.

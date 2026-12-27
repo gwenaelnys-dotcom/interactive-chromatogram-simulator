@@ -47,7 +47,9 @@ from analysis_engine import (AreaBalance, compute_area_balance, batch_area_balan
                              results_table, manual_balance)
 
 DEFAULT_MC_SEED = 20261211
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
+BIAS_CONVENTION = "integrated - theoretical"     # sign of every % area bias (pp)
+_BIAS_COLS = ("bias1", "bias2", "transfer_bias_pp")
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +174,7 @@ def method_comparison(r: SimulationResult, skims: Optional[dict] = None,
     def add(method, split, pct1, note=""):
         rows.append({"Method": method, "Split": split, "P1 integrated (%)": pct1,
                      "P2 integrated (%)": 100.0 - pct1 if np.isfinite(pct1) else np.nan,
-                     "P1 bias (pp)": th1 - pct1 if np.isfinite(pct1) else np.nan, "Note": note})
+                     "P1 bias (pp)": pct1 - th1 if np.isfinite(pct1) else np.nan, "Note": note})
 
     if r.integ.integrable:
         add(METHOD_LABELS[METHOD_DROPLINE], f"{r.integ.status_label} at {r.integ.drop_time:.4f} min",
@@ -279,7 +281,7 @@ def scenario_row(rec: dict, r: SimulationResult, skim=None) -> dict:
     return {"Chromatogram": rec["name"], "Split method": SPLIT_LABELS[rec.get("split", SPLIT_AUTO)],
             "Integration": r.integ.status_label, "P1 theo (%)": b.theo_pct1, "P1 int (%)": pct1,
             "P2 theo (%)": b.theo_pct2, "P2 int (%)": 100.0 - pct1 if ok else np.nan,
-            "P1 bias (pp)": b.theo_pct1 - pct1 if ok else np.nan, "Actual Rs": r.actual_rs,
+            "P1 bias (pp)": pct1 - b.theo_pct1 if ok else np.nan, "Actual Rs": r.actual_rs,
             "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₂": r.params.symmetry2,
             "Dropline (min)": (r.integ.drop_time if (r.integ.integrable and skim is None) else np.nan),
             "P1→P2 (%)": b.pct_of_total(b.lost1) if skim is None else np.nan,
@@ -500,7 +502,7 @@ def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings
                      "actual_rs": r.actual_rs, "integration_type": r.integ.status_label,
                      "drop_time": r.integ.drop_time if r.integ.integrable else np.nan,
                      "theo_pct1": r.balance.theo_pct1, "int_pct1": pct1,
-                     "bias1": r.balance.theo_pct1 - pct1 if np.isfinite(pct1) else np.nan})
+                     "bias1": pct1 - r.balance.theo_pct1 if np.isfinite(pct1) else np.nan})
     tab = pd.DataFrame(rows)
     # display window: the peak cluster of every frame
     fws = [max(r.params.fwhm1, r.params.fwhm2_actual) for r in results]
@@ -576,7 +578,7 @@ def scan(base: ChromatogramParameters, settings: IntegrationSettings, rs_values,
         frames.append(pd.DataFrame({
             "method": m, "p1_area_pct": area, "symmetry2": sym, "resolution": rs,
             "status_code": status, "integration_type": [STATUS_LABELS[int(c)] for c in status],
-            "int_pct1": pct, "bias1": area - pct, "abs_bias1": np.abs(area - pct),
+            "int_pct1": pct, "bias1": pct - area, "abs_bias1": np.abs(pct - area),
             "rel_bias1_pct": 100.0 * np.abs(area - pct) / np.where(area > 0, area, np.nan),
         }))
     return pd.concat(frames, ignore_index=True)
@@ -771,7 +773,8 @@ def run_monte_carlo(cfg: MonteCarloConfig, out_dir: str,
     summary.to_csv(f_sum, index=False)
     by_rs.to_csv(f_rs, index=False)
     by_sym.to_csv(f_sym, index=False)
-    meta = {"app_version": APP_VERSION, "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    meta = {"app_version": APP_VERSION, "bias_convention": BIAS_CONVENTION,
+            "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "runtime_s": runtime, "n_points_per_chromatogram": int(t.size),
             "time_window_min": [float(t[0]), float(t[-1])], "dt_min": float(t[1] - t[0]),
             "config": cfg.to_dict(), "integration_settings": settings.to_dict(),
@@ -827,11 +830,19 @@ def load_results(out_dir: str) -> dict:
     for c in ok.columns.difference(rej.columns):
         rej[c] = np.nan
     df = pd.concat([ok, rej[ok.columns]], ignore_index=True)
-    res = compact(df)
-    out = {"results": res}
     with open(os.path.join(out_dir, "mc_config.json")) as fh:
-        out["meta"] = json.load(fh)
-    out["summary"] = pd.read_csv(os.path.join(out_dir, "mc_summary.csv"))
+        meta = json.load(fh)
+    converted = meta.get("bias_convention") != BIAS_CONVENTION
+    if converted:
+        # runs written before v1.3 used bias = theoretical - integrated: flip to the current sign
+        for c in _BIAS_COLS:
+            if c in df.columns:
+                df[c] = -df[c]
+        meta["bias_converted_on_load"] = True
+    res = compact(df)
+    out = {"results": res, "meta": meta}
+    out["summary"] = (summarize(res) if converted
+                      else pd.read_csv(os.path.join(out_dir, "mc_summary.csv")))
     rp = os.path.join(out_dir, "mc_traceability_report.txt")
     out["report"] = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
     out["files"] = {k: os.path.join(out_dir, f) for k, f in [
@@ -928,7 +939,8 @@ INTEGRATION (signal-only; theoretical profiles/areas are never used to place the
 - Priority 3 Non-integrable otherwise (no forced result).
 - Integration limits: walk outward until the smoothed corrected signal < max(k sd, {lt:g} H).
 - Areas: trapezoidal rule with exact linear interpolation at the dropline.
-- Bias: theoretical % - integrated % (percentage points); positive = underestimated.
+- Bias: integrated % - theoretical % (percentage points); negative = underestimated (a peak missing
+  1 % of its share has a bias of -1 pp), positive = overestimated.
 
 ALTERNATIVE SPLITS (reported for comparison; same baseline, limits and separation point)
 - Manual dropline: user-placed perpendicular boundary (what-if, labelled 'Manual dropline').

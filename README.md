@@ -42,7 +42,7 @@ python simulation_engine.py --n 1000000 --seed 20261211 --out mc_results/my_run 
 | `simulation_engine.py` | Single simulation, 27 scenarios, width sweeps, method comparison, Rs × area × As₂ scans and minimum-Rs search, batched Monte Carlo, traceability reports, CLI |
 | `visualization.py` | Plotly figures and matplotlib PNG export |
 | `validation.py` | Validation suite for section 14 of the specification |
-| `validation_report.txt` | Output of the last validation run (299 checks, all passed) |
+| `validation_report.txt` | Output of the last validation run (303 checks, all passed) |
 | `examples/` | Example exports: PNG (dropline and tangent skim), chromatogram CSV, results CSV, traceability report, minimum-Rs requirement table |
 | `mc_results/run_reference_n1000000_seed20261211/` | Summary, configuration and traceability report of the reference Monte Carlo run of 1,000,000 chromatograms (the per-simulation CSVs are not in the repository; see section 7) |
 
@@ -274,11 +274,14 @@ With integration start `ts`, dropline `td` and end `te`:
 lost₁   = ∫td→te p1   (P1 signal assigned to P2)  = gained₂
 gained₁ = ∫ts→td p2   (P2 signal assigned to P1)  = lost₂
 I1 = T1 − lost₁ + gained₁ − outside₁ + residual₁        (exact identity)
-bias_k = theoretical %_k − integrated %_k   (percentage points; > 0 = underestimated)
+bias_k = integrated %_k − theoretical %_k   (percentage points; < 0 = underestimated)
 ```
 
 * Integrated % values are normalised to the integrated total, so `bias₂ = −bias₁`.
-* The bias is split into the **net transfer** part, `100·(lost₁ − gained₁)/(T1+T2)`, and an
+* Sign: a peak that is missing area has a **negative** bias. A peak 1 of 10 % reported as 9 %
+  has a bias of −1 pp (and peak 2 +1 pp). Positive means overestimated. (Up to v1.2 the
+  opposite sign was used; Monte Carlo runs saved by those versions are converted when loaded.)
+* The bias is split into the **net transfer** part, `100·(gained₁ − lost₁)/(T1+T2)`, and an
   "other" part (truncation, baseline estimation, noise, normalisation).
 * **Absolute** areas (mAU·min) and **normalised %** areas are always labelled separately.
 
@@ -360,7 +363,7 @@ For each case it checks the following, as independently of the implementation as
 * my scenarios: file round trip, re-simulation identical to the explorer for every split
   method, clipping of a manual time, rejection of malformed files, and the differences table.
 
-The current status is **299/299 checks passed** (`validation_report.txt`).
+The current status is **303/303 checks passed** (`validation_report.txt`).
 
 ## 9. Assumptions and limitations
 

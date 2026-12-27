@@ -394,7 +394,7 @@ def method_panels_figure(r, skims: dict, height: int = 380) -> go.Figure:
         sk = skims.get(m)
         if sk is not None:
             panels.append((m, sk, sk.pct1))
-    titles = [f"<b>{METHOD_LABELS[m]}</b><br>P1 {p:.3f} % · bias {th1 - p:+.3f} pp" for m, _, p in panels]
+    titles = [f"<b>{METHOD_LABELS[m]}</b><br>P1 {p:.3f} % · bias {p - th1:+.3f} pp" for m, _, p in panels]
     fig = make_subplots(rows=1, cols=len(panels), subplot_titles=titles, horizontal_spacing=0.04)
     t = r.chrom.t
     base_int = ig.raw["baseline"]
@@ -631,7 +631,7 @@ def _split_summary(r, split=None):
     """(method label, P1 bias) of a result shown with an optional skim split."""
     if split is not None:
         from integration_engine import METHOD_LABELS as _ML
-        return _ML[split.method], r.balance.theo_pct1 - split.pct1
+        return _ML[split.method], split.pct1 - r.balance.theo_pct1
     return r.integ.status_label, r.balance.bias1
 
 
@@ -994,7 +994,7 @@ def chromatogram_png(r, opt: Optional[DisplayOptions] = None, dpi: int = 200, sk
     else:
         meth, ip1 = r.integ.status_label, b.int_pct1
     ttl = (f"{r.label or 'Custom parameters'} — {meth}; P1 theo {b.theo_pct1:.3f} % / "
-           f"integrated {ip1:.3f} %; bias {b.theo_pct1 - ip1:+.4f} pp; Rs (actual) {r.actual_rs:.3f}; "
+           f"integrated {ip1:.3f} %; bias {ip1 - b.theo_pct1:+.4f} pp; Rs (actual) {r.actual_rs:.3f}; "
            f"As₂ {p.symmetry2:.2f}")
     ax.set_title(ttl, fontsize=8.5, loc="left")
     fig.tight_layout()

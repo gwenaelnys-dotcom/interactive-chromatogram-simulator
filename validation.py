@@ -108,11 +108,11 @@ def generic_checks(r, label):
               and abs(b.gained1 - gain_exact) < 1e-4 * b.theo_total,
               f"lost1 {b.lost1:.6f}, gained2 {b.gained2:.6f}, exact {lost_exact:.6f}")
     # 4. bias sign convention
-    check(f"{label}: bias = theoretical % − integrated %; bias1 = −bias2",
-          abs(b.bias1 - (b.theo_pct1 - b.int_pct1)) < 1e-12 and abs(b.bias1 + b.bias2) < 1e-9)
+    check(f"{label}: bias = integrated % − theoretical %; bias1 = −bias2",
+          abs(b.bias1 - (b.int_pct1 - b.theo_pct1)) < 1e-12 and abs(b.bias1 + b.bias2) < 1e-9)
     if abs(b.transfer_bias_pp) > 10 * abs(b.other_bias_pp) and abs(b.transfer_bias_pp) > 1e-3:
-        check(f"{label}: positive net transfer P1→P2 gives positive P1 bias (underestimation)",
-              np.sign(b.bias1) == np.sign(b.net_transfer_1_to_2),
+        check(f"{label}: positive net transfer P1→P2 gives negative P1 bias (underestimation)",
+              np.sign(b.bias1) == -np.sign(b.net_transfer_1_to_2),
               f"net transfer {b.net_transfer_1_to_2:+.4f}, bias1 {b.bias1:+.4f} pp")
 
 
@@ -370,6 +370,35 @@ def animation_checks():
         log(f"  (export checks skipped: {exc})")
 
 
+def sign_convention_checks():
+    """Bias = integrated % - theoretical %: a peak that is missing area has a negative bias."""
+    log("")
+    log("Case: bias sign convention (integrated − theoretical)")
+    r = simulate(ChromatogramParameters(p1_area_pct=10.0, target_resolution=1.0))
+    lo = with_dropline(r, r.integ.drop_time - 0.03)      # dropline moved into peak 1: P1 loses area
+    hi = with_dropline(r, r.integ.drop_time + 0.03)      # moved into peak 2: P1 gains area
+    check("Dropline moved into peak 1: P1 integrated < theoretical and P1 bias < 0, P2 bias > 0",
+          lo.balance.int_pct1 < 10.0 and lo.balance.bias1 < 0 < lo.balance.bias2,
+          f"P1 {lo.balance.int_pct1:.4f} % → bias {lo.balance.bias1:+.4f} pp")
+    check("Dropline moved into peak 2: P1 bias > 0 (overestimated)", hi.balance.bias1 > 0,
+          f"bias {hi.balance.bias1:+.4f} pp")
+    # exact example: a P1 reported 1 percentage point low has a bias of -1 pp
+    from scipy.optimize import brentq
+    td9 = brentq(lambda x: with_dropline(r, x).balance.int_pct1 - 9.0, r.integ.start_time + 0.05,
+                 r.integ.drop_time, xtol=1e-12)
+    m9 = with_dropline(r, td9).balance
+    check("A peak 1 reported at 9 % instead of 10 % has a bias of −1 pp",
+          abs(m9.int_pct1 - 9.0) < 1e-6 and abs(m9.bias1 + 1.0) < 1e-6,
+          f"P1 {m9.int_pct1:.6f} % → bias {m9.bias1:+.6f} pp")
+    cfg = MonteCarloConfig(n_simulations=2000, batch_size=2000)
+    t = cfg.grid()
+    area, rs, sym = cfg.draw_parameters()
+    df, _ = _batch(cfg, t, np.arange(2000), area, rs, sym, IntegrationSettings())
+    ok = df.status_code != 0
+    check("Monte Carlo engine uses the same convention (bias1 = int % − theo %)",
+          bool(np.allclose(df.bias1[ok], df.int_pct1[ok] - df.p1_area_pct[ok], atol=1e-9)))
+
+
 def scenario_checks():
     """User scenarios: record, re-simulation, file round trip, differences."""
     import json as _json
@@ -523,6 +552,7 @@ def main():
     extended_checks()
     animation_checks()
     scenario_checks()
+    sign_convention_checks()
 
     log("")
     log("=" * 78)

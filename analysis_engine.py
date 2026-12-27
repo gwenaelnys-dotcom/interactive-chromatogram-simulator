@@ -27,12 +27,12 @@ so that exactly ``I1 = T1 - lost_1 + gained_1 - outside_1 + residual_1``.
 Percentage areas are normalised to the integrated total ``I1 + I2``;
 theoretical percentages are the input percentages ``100 T_k/(T1+T2)``::
 
-    bias_1 = theoretical % P1 - integrated % P1   (> 0: P1 underestimated)
-    bias_2 = theoretical % P2 - integrated % P2   (= -bias_1)
+    bias_1 = integrated % P1 - theoretical % P1   (< 0: P1 underestimated, > 0: overestimated)
+    bias_2 = integrated % P2 - theoretical % P2   (= -bias_1)
 
 The *transfer* contribution to the bias (in percentage points) is the net
 area transferred from P1 to P2 expressed as % of the total theoretical area,
-``100 (lost_1 - gained_1)/(T1 + T2)``; the remainder of the bias is due to
+``100 (gained_1 - lost_1)/(T1 + T2)``; the remainder of the bias is due to
 truncation, baseline/noise and re-normalisation.
 """
 from __future__ import annotations
@@ -81,9 +81,9 @@ def batch_area_balance(t, P1, P2, Z, res, T1, T2) -> dict:
         th1 = 100.0 * T1 / Tt
         int1 = 100.0 * I1 / It
         int2 = 100.0 * I2 / It
-        bias1 = th1 - int1
-        bias2 = (100.0 - th1) - int2
-        transfer_pp = 100.0 * (lost1 - gained1) / Tt
+        bias1 = int1 - th1
+        bias2 = int2 - (100.0 - th1)
+        transfer_pp = 100.0 * (gained1 - lost1) / Tt
     return dict(theo_area1=T1, theo_area2=T2, int_area1=I1, int_area2=I2,
                 retained1=retained1, lost1=lost1, gained1=gained1, retained2=retained2,
                 outside1=outside1, outside2=outside2, residual1=resid1, residual2=resid2,
@@ -256,8 +256,8 @@ def results_table(params: ChromatogramParameters, integ: IntegrationResult,
         ("Percent", "Peak 1 integrated % area", bal.int_pct1, "%"),
         ("Percent", "Peak 2 theoretical % area", bal.theo_pct2, "%"),
         ("Percent", "Peak 2 integrated % area", bal.int_pct2, "%"),
-        ("Percent", "Peak 1 bias (theoretical − integrated)", bal.bias1, "percentage points"),
-        ("Percent", "Peak 2 bias (theoretical − integrated)", bal.bias2, "percentage points"),
+        ("Percent", "Peak 1 bias (integrated − theoretical)", bal.bias1, "percentage points"),
+        ("Percent", "Peak 2 bias (integrated − theoretical)", bal.bias2, "percentage points"),
         ("Percent", "Bias explained by net transfer", bal.transfer_bias_pp, "percentage points"),
         ("Percent", "Other bias (truncation, baseline, noise, normalisation)", bal.other_bias_pp, "percentage points"),
     ]
@@ -281,7 +281,7 @@ def bias_interpretation(bias1: float) -> str:
         return "not available"
     if abs(bias1) < 0.005:
         return "no significant bias"
-    return "Peak 1 underestimated" if bias1 > 0 else "Peak 1 overestimated"
+    return "Peak 1 underestimated" if bias1 < 0 else "Peak 1 overestimated"
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +345,7 @@ def dropline_position_scan(chrom: Chromatogram, integ: IntegrationResult, n: int
     th1 = 100.0 * chrom.peak1.area / (chrom.peak1.area + chrom.peak2.area)
     with np.errstate(divide="ignore", invalid="ignore"):
         pct1 = 100.0 * I1 / cluster
-    return pd.DataFrame({"drop_time": t[0] + x * dt, "int_pct1": pct1, "bias1": th1 - pct1,
+    return pd.DataFrame({"drop_time": t[0] + x * dt, "int_pct1": pct1, "bias1": pct1 - th1,
                          "lost1": lost1, "gained1": gained1})
 
 

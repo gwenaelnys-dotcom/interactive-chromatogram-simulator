@@ -8,21 +8,21 @@ Valley (n),970559.0
 Valley (% of all),97.0559
 Shoulder (n),21099.0
 Shoulder (% of all),2.1099
-All integrated: mean P1 bias (pp),-0.10772451286356254
+All integrated: mean P1 bias (pp),0.10772451286356254
 All integrated: SD P1 bias (pp),1.0061937302015747
-All integrated: median P1 bias (pp),0.0003647631674539298
+All integrated: median P1 bias (pp),-0.0003647631674539298
 All integrated: mean |P1 bias| (pp),0.37671637483569465
 All integrated: 95th pct |P1 bias| (pp),1.9608892977237622
 All integrated: max |P1 bias| (pp),12.725464820861816
-Valley: mean P1 bias (pp),-0.12558057396198635
+Valley: mean P1 bias (pp),0.12558057396198635
 Valley: SD P1 bias (pp),0.8732653919561276
-Valley: median P1 bias (pp),0.0003453632816672325
+Valley: median P1 bias (pp),-0.0003453632816672325
 Valley: mean |P1 bias| (pp),0.3215052313242558
 Valley: 95th pct |P1 bias| (pp),1.5958554863929746
 Valley: max |P1 bias| (pp),12.00628662109375
-Shoulder: mean P1 bias (pp),0.7136585291585762
+Shoulder: mean P1 bias (pp),-0.7136585291585762
 Shoulder: SD P1 bias (pp),3.437445538632345
-Shoulder: median P1 bias (pp),1.0647690296173096
+Shoulder: median P1 bias (pp),-1.0647690296173096
 Shoulder: mean |P1 bias| (pp),2.91644206019133
 Shoulder: 95th pct |P1 bias| (pp),5.966201448440551
 Shoulder: max |P1 bias| (pp),12.725464820861816

@@ -621,7 +621,7 @@ def metrics_row(r, skim=None):
                         "(nominal = value implied by the parameters).")
     if skim is not None:
         ip1, ip2 = skim.pct1, skim.pct2
-        bias1, bias2 = b.theo_pct1 - ip1, b.theo_pct2 - ip2
+        bias1, bias2 = ip1 - b.theo_pct1, ip2 - b.theo_pct2
     else:
         ip1, bias1, bias2 = b.int_pct1, b.bias1, b.bias2
     cols[2].metric("Peak 1 integrated", fmt(ip1, 3, " %"), delta=f"theoretical {b.theo_pct1:.3f} %", **kw,
@@ -630,12 +630,12 @@ def metrics_row(r, skim=None):
     def word(x):
         if not np.isfinite(x):
             return "n/a"
-        return "no bias" if abs(x) < 0.005 else ("underestimated" if x > 0 else "overestimated")
+        return "no bias" if abs(x) < 0.005 else ("underestimated" if x < 0 else "overestimated")
 
     cols[3].metric("Peak 1 bias", fmt(bias1, 4, " pp"), delta=word(bias1), **kw,
-                   help="Theoretical % − integrated %. Positive: peak 1 underestimated; negative: overestimated.")
+                   help="Integrated % − theoretical %. Negative: peak 1 underestimated (missing area); positive: overestimated.")
     cols[4].metric("Peak 2 bias", fmt(bias2, 4, " pp"), delta=word(bias2), **kw,
-                   help="Theoretical % − integrated %. Positive: peak 2 underestimated; negative: overestimated.")
+                   help="Integrated % − theoretical %. Negative: peak 2 underestimated (missing area); positive: overestimated.")
     if skim is not None:
         cols[5].metric(f"Rider = peak {skim.rider}", fmt(100 * skim.rider_area / skim.total_area, 4, " %"),
                        delta=f"{skim.rider_area:.4f} mAU·min", **kw,
@@ -739,7 +739,7 @@ def gain_loss_table(b):
         "Net area difference (integrated − theoretical)": [b.int_area1 - b.theo_area1, b.int_area2 - b.theo_area2],
         "Theoretical % area": [b.theo_pct1, b.theo_pct2],
         "Integrated % area": [b.int_pct1, b.int_pct2],
-        "% area bias (theo − int, pp)": [b.bias1, b.bias2],
+        "% area bias (int − theo, pp)": [b.bias1, b.bias2],
     }
     return pd.DataFrame(rows, index=["Peak 1", "Peak 2"]).T
 
@@ -1745,6 +1745,10 @@ with TAB_MC:
         meta = mc["meta"]
         st.markdown(f"**Loaded run:** `{st.session_state.mc_loaded_from}` · created {meta['created_utc']} · "
                     f"seed {meta['config']['seed']} · runtime {meta['runtime_s']:.1f} s")
+        if meta.get("bias_converted_on_load"):
+            st.info("This run was saved by an older version that used bias = theoretical − integrated. Its bias "
+                    "values were converted to integrated − theoretical when loaded; the CSV files on disk keep the "
+                    "old sign.")
         summ = mc["summary"]
         res = mc["results"]
         k1, k2, k3, k4, k5 = st.columns(5)
@@ -1982,7 +1986,8 @@ interpolation, tangents at the inflection points).
 All thresholds are editable in *Integration thresholds (advanced)* and recorded in every report.
 
 #### Bias and area transfer
-$\text{bias}_k = \%_{k,\text{theoretical}} - \%_{k,\text{integrated}}$ (percentage points). Positive: underestimated.
+$\text{bias}_k = \%_{k,\text{integrated}} - \%_{k,\text{theoretical}}$ (percentage points). Negative: underestimated
+(a peak missing 1 % of the total area has a bias of −1 pp); positive: overestimated.
 With dropline $t_d$: lost$_1 = \int_{t_d}^{t_e} p_1$ (P1 signal assigned to P2), gained$_1 = \int_{t_s}^{t_d} p_2$
 (P2 signal assigned to P1); lost$_1$ = gained$_2$ and gained$_1$ = lost$_2$ exactly. The integrated area obeys
 $I_1 = T_1 - \text{lost}_1 + \text{gained}_1 - \text{outside}_1 + \text{residual}_1$.
