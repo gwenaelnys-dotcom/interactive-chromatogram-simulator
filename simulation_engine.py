@@ -36,7 +36,8 @@ import pandas as pd
 from chromatogram_engine import (ChromatogramParameters, Chromatogram, generate_chromatogram,
                                  generate_batch, separation_for_resolution, time_axis,
                                  measure_peak, actual_resolution, RT_MODE_TARGET, RT_MODE_FIXED,
-                                 SQRT_2LN2, effective_fwhm)
+                                 SQRT_2LN2, effective_fwhm, MIN_SYMMETRY, MAX_SYMMETRY,
+                                 TAILING_CONSTANT_FWHM)
 from integration_engine import (IntegrationSettings, IntegrationResult, integrate, integrate_batch,
                                 STATUS_LABELS, STATUS_NON_INTEGRABLE, STATUS_VALLEY,
                                 STATUS_SHOULDER, STATUS_MANUAL, REASON_TEXT, METHOD_DROPLINE,
@@ -44,10 +45,10 @@ from integration_engine import (IntegrationSettings, IntegrationResult, integrat
                                 skim_from_integration, SkimResult)
 from analysis_engine import (AreaBalance, compute_area_balance, batch_area_balance,
                              profile_measurements, overlap_metrics, zero_bias_partition_time,
-                             results_table, manual_balance)
+                             results_table, manual_balance, rel_bias)
 
 DEFAULT_MC_SEED = 20261211
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 BIAS_CONVENTION = "integrated - theoretical"     # sign of every % area bias (pp)
 _BIAS_COLS = ("bias1", "bias2", "transfer_bias_pp")
 
@@ -172,9 +173,11 @@ def method_comparison(r: SimulationResult, skims: Optional[dict] = None,
     rows = []
 
     def add(method, split, pct1, note=""):
-        rows.append({"Method": method, "Split": split, "P1 integrated (%)": pct1,
-                     "P2 integrated (%)": 100.0 - pct1 if np.isfinite(pct1) else np.nan,
-                     "P1 bias (pp)": pct1 - th1 if np.isfinite(pct1) else np.nan, "Note": note})
+        rows.append({"Method": method, "Split": split, "P1 reported (%)": pct1,
+                     "P2 reported (%)": 100.0 - pct1 if np.isfinite(pct1) else np.nan,
+                     "P1 bias (pp)": pct1 - th1 if np.isfinite(pct1) else np.nan,
+                     "P1 bias (% of P1)": rel_bias(pct1 - th1, th1) if np.isfinite(pct1) else np.nan,
+                     "Note": note})
 
     if r.integ.integrable:
         add(METHOD_LABELS[METHOD_DROPLINE], f"{r.integ.status_label} at {r.integ.drop_time:.4f} min",
@@ -279,9 +282,11 @@ def scenario_row(rec: dict, r: SimulationResult, skim=None) -> dict:
     pct1 = skim.pct1 if skim is not None else b.int_pct1
     ok = np.isfinite(pct1)
     return {"Chromatogram": rec["name"], "Split method": SPLIT_LABELS[rec.get("split", SPLIT_AUTO)],
-            "Integration": r.integ.status_label, "P1 theo (%)": b.theo_pct1, "P1 int (%)": pct1,
-            "P2 theo (%)": b.theo_pct2, "P2 int (%)": 100.0 - pct1 if ok else np.nan,
-            "P1 bias (pp)": pct1 - b.theo_pct1 if ok else np.nan, "Actual Rs": r.actual_rs,
+            "Integration": r.integ.status_label, "P1 true (%)": b.theo_pct1, "P1 reported (%)": pct1,
+            "P2 true (%)": b.theo_pct2, "P2 reported (%)": 100.0 - pct1 if ok else np.nan,
+            "P1 bias (pp)": pct1 - b.theo_pct1 if ok else np.nan,
+            "P1 bias (% of P1)": rel_bias(pct1 - b.theo_pct1, b.theo_pct1) if ok else np.nan,
+            "Actual Rs": r.actual_rs,
             "FWHM1": r.params.fwhm1, "FWHM2": r.params.fwhm2, "As₁": r.params.symmetry1, "As₂": r.params.symmetry2,
             "Dropline (min)": (r.integ.drop_time if (r.integ.integrable and skim is None) else np.nan),
             "P1→P2 (%)": b.pct_of_total(b.lost1) if skim is None else np.nan,
@@ -385,7 +390,7 @@ def width_sweep(base: ChromatogramParameters, settings: IntegrationSettings, sca
             "nominal_rs": p.nominal_resolution(), "actual_rs": r.actual_rs,
             "overlap_pct_of_p1": r.overlap["overlap_pct_of_p1"],
             "integration_type": r.integ.status_label,
-            "int_pct1": r.balance.int_pct1, "bias1": r.balance.bias1,
+            "int_pct1": r.balance.int_pct1, "bias1": r.balance.bias1, "rel_bias1": r.balance.rel_bias1,
         })
     return pd.DataFrame(rows)
 
@@ -505,7 +510,9 @@ def animation_frames(base: ChromatogramParameters, settings: IntegrationSettings
                      "actual_rs": r.actual_rs, "integration_type": r.integ.status_label,
                      "drop_time": r.integ.drop_time if r.integ.integrable else np.nan,
                      "theo_pct1": r.balance.theo_pct1, "int_pct1": pct1,
-                     "bias1": pct1 - r.balance.theo_pct1 if np.isfinite(pct1) else np.nan})
+                     "bias1": pct1 - r.balance.theo_pct1 if np.isfinite(pct1) else np.nan,
+                     "rel_bias1": rel_bias(pct1 - r.balance.theo_pct1, r.balance.theo_pct1)
+                     if np.isfinite(pct1) else np.nan})
     tab = pd.DataFrame(rows)
     # display window: the peak cluster of every frame
     fws = [max(r.params.fwhm1_actual, r.params.fwhm2_actual) for r in results]
@@ -552,6 +559,8 @@ def sensitivity_table(base: ChromatogramParameters, settings: IntegrationSetting
         rows.append({"value": float(v), "actual_rs": r.actual_rs, "status_code": int(r.integ.status),
                      "integration_type": r.integ.status_label, "theo_pct1": r.balance.theo_pct1,
                      "int_pct1": pct, "bias1": pct - r.balance.theo_pct1 if np.isfinite(pct) else np.nan,
+                     "rel_bias1": rel_bias(pct - r.balance.theo_pct1, r.balance.theo_pct1)
+                     if np.isfinite(pct) else np.nan,
                      "drop_time": r.integ.drop_time if r.integ.integrable else np.nan})
     return pd.DataFrame(rows)
 
@@ -619,7 +628,201 @@ def grid_scan(base: ChromatogramParameters, settings: IntegrationSettings, xvar:
                          "p1_area_pct": area, "resolution": rs, "symmetry1": s1, "symmetry2": s2,
                          "width_ratio": cols["width_ratio"], "status_code": status,
                          "integration_type": [STATUS_LABELS[int(c)] for c in status],
-                         "int_pct1": pct, "bias1": pct - area})
+                         "int_pct1": pct, "bias1": pct - area, "rel_bias1": rel_bias(pct - area, area)})
+
+
+TORNADO_STEPS = {"resolution": 0.1, "true_amount_rel": 10.0, "symmetry1": 0.1, "symmetry2": 0.1,
+                 "fwhm1_rel": 10.0, "fwhm2_rel": 10.0, "width_scale_rel": 10.0}
+
+
+def _reported_pct1(p: ChromatogramParameters, settings: IntegrationSettings, method: str):
+    r = simulate(p, settings)
+    if not r.integ.integrable:
+        return r, np.nan
+    if method == METHOD_DROPLINE:
+        return r, r.balance.int_pct1
+    return r, skim_from_integration(r.chrom.t, r.integ, method).pct1
+
+
+def tornado_table(base: ChromatogramParameters, settings: IntegrationSettings, method: str = METHOD_DROPLINE,
+                  steps: Optional[dict] = None, peak: int = 1, scale: float = 1.0,
+                  include_amount: bool = True) -> pd.DataFrame:
+    """How much the reported % of ``peak`` moves when each input moves by a small step.
+
+    Each input is moved down and up by its step (``TORNADO_STEPS``: Rs +/-0.1, the
+    smaller peak's true amount +/-10 %, As +/-0.1, widths +/-10 %) with everything else
+    unchanged; retention times follow the base mode (fixed tR: widths change Rs;
+    target Rs: t2 moves).  Rs itself is moved by placing peak 2 for the new Rs.
+    Values in report units (pair % x ``scale``).  One row per input, sorted by
+    the largest change of the reported value."""
+    st = dict(TORNADO_STEPS)
+    st.update(steps or {})
+    r0, pct0 = _reported_pct1(base, settings, method)
+
+    def k_of(pct1):
+        return pct1 if peak == 1 else (100.0 - pct1 if np.isfinite(pct1) else np.nan)
+
+    true0 = base.p1_area_pct if peak == 1 else 100.0 - base.p1_area_pct
+    rep0 = k_of(pct0)
+    variants = []
+    rs0 = base.nominal_resolution()
+    d = st["resolution"]
+    variants.append(("Resolution Rs", f"±{d:g}", f"{rs0 - d:.2f}", f"{rs0 + d:.2f}",
+                     base.copy(rt_mode=RT_MODE_TARGET, target_resolution=max(0.05, rs0 - d)),
+                     base.copy(rt_mode=RT_MODE_TARGET, target_resolution=rs0 + d)))
+    if include_amount:
+        # the smaller peak's amount moves by +/- the step (the other peak takes the rest),
+        # so the step stays meaningful for a main peak of 95-99 %
+        f = st["true_amount_rel"] / 100.0
+        small = 1 if base.p1_area_pct <= 50.0 else 2
+        a_s = base.p1_area_pct if small == 1 else 100.0 - base.p1_area_pct
+        lo, hi = a_s * (1 - f), a_s * (1 + f)
+        conv = (lambda a: a) if small == 1 else (lambda a: 100.0 - a)
+        variants.append((f"True amount of peak {small}" + (" (the smaller peak)" if small != peak else ""),
+                         f"±{st['true_amount_rel']:g} %", f"{lo * scale:.3g} %", f"{hi * scale:.3g} %",
+                         base.copy(p1_area_pct=float(np.clip(conv(lo), 0, 100))),
+                         base.copy(p1_area_pct=float(np.clip(conv(hi), 0, 100)))))
+    for key, lab in (("symmetry1", "Peak 1 symmetry As₁"), ("symmetry2", "Peak 2 symmetry As₂")):
+        v0, dv = getattr(base, key), st[key]
+        lo, hi = max(MIN_SYMMETRY, v0 - dv), min(MAX_SYMMETRY, v0 + dv)
+        variants.append((lab, f"±{dv:g}", f"{lo:.2f}", f"{hi:.2f}",
+                         base.copy(**{key: lo}), base.copy(**{key: hi})))
+    for key, lab in (("fwhm1", "Peak 1 width FWHM₁"), ("fwhm2", "Peak 2 width FWHM₂")):
+        v0, f = getattr(base, key), st[key + "_rel"] / 100.0
+        variants.append((lab, f"±{st[key + '_rel']:g} %", f"{v0 * (1 - f):.3g} min", f"{v0 * (1 + f):.3g} min",
+                         base.copy(**{key: v0 * (1 - f)}), base.copy(**{key: v0 * (1 + f)})))
+    rows = []
+    for lab, step, lo_txt, hi_txt, plo, phi in variants:
+        vals = []
+        for pv in (plo, phi):
+            if pv.validate():
+                vals.append((np.nan, np.nan, ""))
+                continue
+            r, pct = _reported_pct1(pv, settings, method)
+            tk = pv.p1_area_pct if peak == 1 else 100.0 - pv.p1_area_pct
+            vals.append((k_of(pct), tk, r.integ.status_label))
+        (rl, tl, sl), (rh, th, sh) = vals
+        rows.append({"input": lab, "step": step, "low_value": lo_txt, "high_value": hi_txt,
+                     "reported_low": rl * scale, "reported_high": rh * scale,
+                     "true_low": tl * scale, "true_high": th * scale,
+                     "delta_low": (rl - rep0) * scale, "delta_high": (rh - rep0) * scale,
+                     "bias_low": (rl - tl) * scale, "bias_high": (rh - th) * scale,
+                     "rel_bias_low": rel_bias(rl - tl, tl), "rel_bias_high": rel_bias(rh - th, th),
+                     "type_low": sl, "type_high": sh})
+    df = pd.DataFrame(rows)
+    sw = np.nanmax(np.abs(df[["delta_low", "delta_high"]].to_numpy(float)), axis=1, initial=0.0)
+    df["swing"] = np.where(np.isfinite(df["reported_low"]) & np.isfinite(df["reported_high"]), sw, np.inf)
+    df = df.sort_values("swing", ascending=False, kind="stable").reset_index(drop=True)
+    df.attrs.update(reported=rep0 * scale, true=true0 * scale, peak=peak, scale=scale,
+                    base_type=r0.integ.status_label)
+    return df
+
+
+# --- entering the peaks measured on a real chromatogram ----------------------
+WIDTH_FWHM = "fwhm"          # width at half height W0.5
+WIDTH_TANGENT = "tangent"    # tangent (base) width, USP W
+WIDTH_PLATES = "plates"      # plate number N = 5.54 (tR/W0.5)^2
+SHAPE_AS = "as"              # Ph. Eur. symmetry factor / USP tailing factor (at 5 % height)
+SHAPE_BA = "ba"              # asymmetry factor b/a (at 10 % height)
+WIDTH_KINDS = {WIDTH_FWHM: "Width at half height W0.5 (min)", WIDTH_TANGENT: "Tangent base width W (min)",
+               WIDTH_PLATES: "Plate number N (half height)"}
+SHAPE_KINDS = {SHAPE_AS: "Symmetry / tailing factor As (5 % height)", SHAPE_BA: "Asymmetry factor b/a (10 % height)"}
+
+
+def fwhm_from_observation(kind: str, value: float, t_r: float) -> float:
+    """FWHM from what a data system reports.  For a bi-Gaussian peak the tangent
+    width is 2(sL + sR) and FWHM = sqrt(2 ln 2)(sL + sR), so FWHM = 0.5887 W
+    whatever the symmetry; N = 5.54 (tR/W0.5)^2 (Ph. Eur. / USP half-height)."""
+    if kind == WIDTH_FWHM:
+        return float(value)
+    if kind == WIDTH_TANGENT:
+        return float(value) * np.sqrt(2.0 * np.log(2.0)) / 2.0
+    if kind == WIDTH_PLATES:
+        return float(t_r) * np.sqrt(5.54 / float(value))
+    raise ValueError(f"Unknown width kind '{kind}'")
+
+
+def symmetry_from_observation(kind: str, value: float) -> float:
+    """As from a symmetry/tailing factor or from b/a (for this model b/a = sR/sL = 2 As - 1 at any height)."""
+    if kind == SHAPE_AS:
+        return float(value)
+    if kind == SHAPE_BA:
+        return (float(value) + 1.0) / 2.0
+    raise ValueError(f"Unknown shape kind '{kind}'")
+
+
+def true_pct_for_reported(base: ChromatogramParameters, settings: IntegrationSettings, reported_pct1: float,
+                          method: str = METHOD_DROPLINE, xtol: float = 1e-7) -> dict:
+    """True % of peak 1 (of the pair) for which the model reports ``reported_pct1``.
+
+    Scans candidate true values around the reported one (geometrically, from
+    both the small-peak and the large-peak side), then refines the bracketing
+    pair closest to the reported value with Brent's method.  Returns
+    {'true_pct1', 'reported_pct1', 'ok', 'message', 'n_roots'}."""
+    from scipy.optimize import brentq
+    target = float(reported_pct1)
+    f = np.geomspace(0.2, 20.0, 30)
+    cand = np.concatenate([[target], target * f, 100.0 - (100.0 - target) * f, np.geomspace(1e-3, 99.99, 40)])
+    cand = np.unique(np.clip(cand, 1e-6, 100.0 - 1e-6))
+    cache = {}
+
+    def g(x):
+        if x not in cache:
+            cache[x] = _reported_pct1(base.copy(p1_area_pct=float(x)), settings, method)[1] - target
+        return cache[x]
+
+    vals = np.array([g(x) for x in cand])
+    brackets = []
+    for i in range(len(cand) - 1):
+        a, b = vals[i], vals[i + 1]
+        if np.isfinite(a) and np.isfinite(b):
+            if a == 0:
+                brackets.append((cand[i], cand[i]))
+            elif a * b < 0:
+                brackets.append((cand[i], cand[i + 1]))
+    if not brackets:
+        fin = np.isfinite(vals)
+        if not fin.any():
+            msg = "The model cannot integrate these peaks for any peak 1 amount."
+        else:
+            reps = vals[fin] + target
+            msg = (f"No peak 1 amount reproduces the reported {target:.4g} % with this model and split method: it "
+                   f"integrates these peaks only for a true peak 1 of {cand[fin].min():.3g}–{cand[fin].max():.3g} % "
+                   f"and then reports {reps.min():.3g}–{reps.max():.3g} %. Your data system detects the split "
+                   "with different thresholds (Full mode: integration thresholds).")
+        return {"true_pct1": np.nan, "reported_pct1": target, "ok": False, "message": msg, "n_roots": 0}
+    lo, hi = min(brackets, key=lambda ab: abs(0.5 * (ab[0] + ab[1]) - target))
+    x = lo if lo == hi else brentq(g, lo, hi, xtol=xtol * max(1e-3, target), rtol=1e-10, maxiter=100)
+    return {"true_pct1": float(x), "reported_pct1": target, "ok": True, "n_roots": len(brackets),
+            "message": ("" if len(brackets) == 1 else
+                        f"{len(brackets)} peak 1 amounts reproduce the reported value; the one closest to it is used.")}
+
+
+def parameters_from_observation(obs: dict, base: Optional[ChromatogramParameters] = None) -> tuple:
+    """Model parameters from the values read on a real chromatogram.
+
+    ``obs``: t1, t2 (min); width_kind, w1, w2; shape_kind, s1, s2.  Retention
+    times are kept fixed, the measured width is the actual FWHM (constant-FWHM
+    convention), sampling is 1/50 of the narrower FWHM, no noise, flat baseline.
+    Returns (parameters, warnings)."""
+    base = base or ChromatogramParameters()
+    warn = []
+    t1, t2 = float(obs["t1"]), float(obs["t2"])
+    f1 = fwhm_from_observation(obs["width_kind"], obs["w1"], t1)
+    f2 = fwhm_from_observation(obs["width_kind"], obs["w2"], t2)
+    s = []
+    for k in ("s1", "s2"):
+        a = symmetry_from_observation(obs["shape_kind"], obs[k])
+        ac = float(np.clip(a, 0.6, 2.5))
+        if abs(ac - a) > 1e-9:
+            warn.append(f"As of peak {k[1]} ({a:.2f}) is outside the model range 0.6–2.5 and was set to {ac:.2f}.")
+        s.append(ac)
+    if t2 <= t1:
+        warn.append("Peak 2 must elute after peak 1.")
+    p = base.copy(t1=t1, t2=t2, rt_mode=RT_MODE_FIXED, fwhm1=f1, fwhm2=f2, symmetry1=s[0], symmetry2=s[1],
+                  tailing_mode=TAILING_CONSTANT_FWHM, dt=float(min(f1, f2)) / 50.0, auto_range=True,
+                  noise_sd=0.0, baseline_offset=0.0)
+    return p, warn
 
 
 def state_token(rec: dict) -> str:
@@ -721,6 +924,7 @@ def scan(base: ChromatogramParameters, settings: IntegrationSettings, rs_values,
             "method": m, "p1_area_pct": area, "symmetry2": sym, "resolution": rs,
             "status_code": status, "integration_type": [STATUS_LABELS[int(c)] for c in status],
             "int_pct1": pct, "bias1": pct - area, "abs_bias1": np.abs(pct - area),
+            "rel_bias1": rel_bias(pct - area, area),
             "rel_bias1_pct": 100.0 * np.abs(area - pct) / np.where(area > 0, area, np.nan),
         }))
     return pd.concat(frames, ignore_index=True)
@@ -943,6 +1147,8 @@ def compact(df: pd.DataFrame) -> pd.DataFrame:
     out = df[keep].copy()
     for c in ["p1_area_pct", "resolution", "symmetry2", "int_pct1", "bias1", "abs_bias1", "transfer_bias_pp"]:
         out[c] = out[c].astype(np.float32)
+    out["rel_bias1"] = rel_bias(out["bias1"].to_numpy(np.float64),
+                                out["p1_area_pct"].to_numpy(np.float64)).astype(np.float32)
     out["sim_id"] = out["sim_id"].astype(np.int32)
     out["status_code"] = out["status_code"].astype(np.int8)
     out["reason_code"] = out["reason_code"].astype(np.int8)
@@ -1165,7 +1371,8 @@ def monte_carlo_report(meta, summary, by_rs, by_sym, files) -> str:
 
 
 def single_report(r: SimulationResult, method_table: Optional[pd.DataFrame] = None,
-                  suitability: Optional[pd.DataFrame] = None, shown_method: str = "Automatic dropline") -> str:
+                  suitability: Optional[pd.DataFrame] = None, shown_method: str = "Automatic dropline",
+                  extra_sections: Optional[dict] = None) -> str:
     tab = r.table()
     L = ["=" * 78, "SINGLE CHROMATOGRAM - TRACEABILITY REPORT",
          "Interactive Chromatogram Simulator and Integration Explorer v" + APP_VERSION, "=" * 78,
@@ -1183,9 +1390,10 @@ def single_report(r: SimulationResult, method_table: Optional[pd.DataFrame] = No
     if method_table is not None and len(method_table):
         L.append("INTEGRATION METHOD COMPARISON (same baseline, limits and separation point)")
         for _, m in method_table.iterrows():
-            p1 = m["P1 integrated (%)"]
+            p1 = m["P1 reported (%)"]
             bb = m["P1 bias (pp)"]
-            L.append(f"  {m['Method']:<32} {m['Split']:<30} P1 {p1:9.4f} %  bias {bb:+9.4f} pp"
+            br = m["P1 bias (% of P1)"]
+            L.append(f"  {m['Method']:<32} {m['Split']:<30} P1 {p1:9.4f} %  bias {bb:+9.4f} pp ({br:+.2f} % of P1)"
                      + (f"  [{m['Note']}]" if m["Note"] else "") if np.isfinite(p1) else
                      f"  {m['Method']:<32} {m['Split']}")
         L.append("")
@@ -1193,6 +1401,10 @@ def single_report(r: SimulationResult, method_table: Optional[pd.DataFrame] = No
         L.append("SYSTEM SUITABILITY INDICATORS (Ph. Eur. 2.2.46 definitions, simulated)")
         for _, row in suitability.iterrows():
             L.append(f"  {row['Indicator']:<44} {row['Value']:<10} {row['Basis']}")
+        L.append("")
+    for title, lines in (extra_sections or {}).items():
+        L.append(title.upper())
+        L += ["  " + x for x in lines]
         L.append("")
     L += ["INTEGRATION DECISION", "  " + r.integ.explanation, "",
           "CONSISTENCY CHECKS",

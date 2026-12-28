@@ -24,7 +24,7 @@ P2 signal assigned to P1    orange hatching ("gained by P1")
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Sequence
 
 import numpy as np
@@ -74,6 +74,8 @@ class DisplayOptions:
     show_noise_free: bool = False
     show_previous: bool = True
     label_areas: bool = False        # write the integrated % of each peak on the chart
+    step: int = 0                    # 1-5: step-by-step explanation (0 = normal view)
+    report_scale: float = 1.0        # labels in report units (pair % x scale)
     hovermode: str = "x unified"
     zoom: str = "Peak cluster"
     height: int = 640
@@ -101,7 +103,7 @@ def _layout(fig, height, title=None, hovermode="x unified"):
         margin=dict(l=int(70 * fs), r=20, t=50 if title else 20, b=int(55 * fs)),
         font=dict(family="Inter, Segoe UI, Helvetica, Arial, sans-serif", size=round(13 * fs), color=C_TEXT),
         legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0,
-                    font=dict(size=round(12 * fs)), groupclick="toggleitem"),
+                    font=dict(size=round(12 * fs)), groupclick="toggleitem", traceorder="normal"),
         title=dict(text=title, x=0, font=dict(size=round(15 * fs))) if title else None,
         plot_bgcolor="white", paper_bgcolor="white",
     )
@@ -180,14 +182,14 @@ def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=T
     if not ig.integrable:
         return out
     if show_fill and skim is None:
-        for (a, b, col, name, val) in [(ig.start_time, ig.drop_time, F_P1, "Integrated P1", bal.int_pct1),
-                                       (ig.drop_time, ig.end_time, F_P2, "Integrated P2", bal.int_pct2)]:
+        for (a, b, col, name, val) in [(ig.start_time, ig.drop_time, F_P1, "Reported P1", bal.int_pct1),
+                                       (ig.drop_time, ig.end_time, F_P2, "Reported P2", bal.int_pct2)]:
             xs, ys = _segment(t, sig, a, b)
             _, bs = _segment(t, base_int, a, b)
             px_, py_ = _polygon(xs, ys, bs)
             out.append(go.Scatter(x=px_, y=py_, fill="toself", fillcolor=col, mode="lines",
                                   line=dict(width=0), name=f"{name} {val:.3f} %" if not compact else name,
-                                  hoverinfo="skip", legendgroup="fill", showlegend=showlegend))
+                                  hoverinfo="skip", legendgroup="fill", showlegend=showlegend and not compact))
     elif show_fill:
         # parent: from baseline up to the signal, but only up to the skim curve inside the skim region
         xs, ys = _segment(t, sig, ig.start_time, ig.end_time)
@@ -206,7 +208,7 @@ def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=T
         pcol, rcol = (F_P1, F_P2) if parent == 1 else (F_P2, F_P1)
         pct = {1: skim.pct1, 2: skim.pct2}
         out.append(go.Scatter(x=px_, y=py_, fill="toself", fillcolor=pcol, mode="lines", line=dict(width=0),
-                              name=f"Integrated P{parent} {pct[parent]:.3f} %" if not compact else f"Integrated P{parent}",
+                              name=f"Reported P{parent} {pct[parent]:.3f} %" if not compact else f"Reported P{parent}",
                               hoverinfo="skip", legendgroup="fill", showlegend=showlegend))
         rx = skim.curve_t
         rb = np.interp(rx, t, base_int)
@@ -214,8 +216,8 @@ def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=T
         px_, py_ = _polygon(rx, rtop, skim.curve_y + rb)
         out.append(go.Scatter(x=px_, y=py_, fill="toself", fillcolor=rcol.replace("0.16", "0.32"), mode="lines",
                               line=dict(width=0),
-                              name=(f"Integrated P{skim.rider} (rider, above skim) {pct[skim.rider]:.3f} %"
-                                    if not compact else f"Integrated P{skim.rider} (rider)"),
+                              name=(f"Reported P{skim.rider} (rider, above skim) {pct[skim.rider]:.3f} %"
+                                    if not compact else f"Reported P{skim.rider} (rider)"),
                               hoverinfo="skip", legendgroup="fill", showlegend=showlegend))
     if show_gain_loss and skim is None:
         xs, y1 = _segment(t, c.p1 + off, ig.drop_time, ig.end_time)
@@ -239,24 +241,37 @@ def _fill_traces(r, skim=None, show_fill=True, show_gain_loss=True, showlegend=T
     return out
 
 
-def _area_labels(fig, r, skim=None):
-    """Write the reported % of each peak (and its bias) next to its apex."""
+def _area_labels(fig, r, skim=None, scale: float = 1.0):
+    """Write the reported % of each peak (and its bias, pp and relative) next to its apex."""
     c, b = r.chrom, r.balance
     pct = (skim.pct1, skim.pct2) if skim is not None else (b.int_pct1, b.int_pct2)
     theo = (b.theo_pct1, b.theo_pct2)
     fs = font_scale()
+
+    def f(x):
+        return f"{x:.3g}" if abs(x) < 0.1 else f"{x:.2f}"
     for k, (prof, col) in enumerate([(c.p1, C_P1), (c.p2, C_P2)]):
         if theo[k] <= 0:
             continue
         i = int(np.argmax(prof))
         x, y = float(c.t[i]), float(c.signal[i])
         bias = pct[k] - theo[k]
+        rel = 100.0 * bias / theo[k]
         fig.add_annotation(
-            x=x, y=y, yshift=10, text=(f"<b>P{k + 1}: {pct[k]:.2f} %</b><br>"
-                                       f"<span style='font-size:{round(11 * fs)}px'>true {theo[k]:.3g} % · "
-                                       f"bias {bias:+.2f} pp</span>"),
+            x=x, y=y, yshift=10, text=(f"<b>P{k + 1} reported {f(pct[k] * scale)} %</b><br>"
+                                       f"<span style='font-size:{round(11 * fs)}px'>true {f(theo[k] * scale)} % · "
+                                       f"{bias * scale:+.2g} pp ({rel:+.1f} %)</span>"),
             showarrow=False, yanchor="bottom", xanchor="right" if k == 0 else "left",
             font=dict(color=col, size=round(13 * fs)), bgcolor="rgba(255,255,255,0.8)", borderpad=2)
+
+
+STEP_CAPTIONS = {
+    1: "What the detector records: one summed signal.",
+    2: "The two true peaks hidden in it (shaded): where they overlap, the signal belongs to both.",
+    3: "Where the integrator puts the boundary, using the summed signal only.",
+    4: "What crosses the boundary: the hatched parts are counted in the other peak.",
+    5: "What is reported: the area on each side of the boundary, against the true amounts.",
+}
 
 
 def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional[str] = None,
@@ -269,12 +284,23 @@ def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional
     auto_drop_time: reference line for the automatic dropline (manual mode).
     """
     opt = opt or DisplayOptions()
+    step = int(opt.step or 0)
+    if step:
+        opt = replace(opt, show_p1=step >= 2, show_p2=step >= 2, show_signal=True, show_baseline=step >= 3,
+                      show_dropline=step >= 3, show_maxima=step == 3, show_gain_loss=step == 4,
+                      show_integrated_fill=step >= 5, label_areas=step >= 5, show_zero_bias_ref=False,
+                      show_noise_free=False, show_previous=False)
+        previous = None
     c, ig, bal = r.chrom, r.integ, r.balance
     t = c.t
     off = c.baseline_true
     sig = c.signal
     base_int = ig.raw["baseline"]
     fig = go.Figure()
+    if step == 2:
+        for prof, col, nm in ((c.p1, "rgba(37,125,224,0.14)", "P1"), (c.p2, "rgba(244,114,48,0.14)", "P2")):
+            fig.add_trace(go.Scatter(x=t, y=prof + off, mode="lines", line=dict(width=0), fill="tozeroy",
+                                     fillcolor=col, hoverinfo="skip", showlegend=False, name=nm))
 
     for tr in _fill_traces(r, skim, opt.show_integrated_fill, opt.show_gain_loss and skim is None,
                            compact=opt.label_areas):
@@ -290,10 +316,10 @@ def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional
                                  line=dict(color=C_BASE, width=1.5),
                                  hovertemplate="%{y:.2f} mAU"))
     if opt.show_p1:
-        fig.add_trace(go.Scatter(x=t, y=c.p1 + off, mode="lines", name="Peak 1 theoretical",
+        fig.add_trace(go.Scatter(x=t, y=c.p1 + off, mode="lines", name="Peak 1 true profile",
                                  line=dict(color=C_P1, width=2), hovertemplate="%{y:.2f} mAU"))
     if opt.show_p2:
-        fig.add_trace(go.Scatter(x=t, y=c.p2 + off, mode="lines", name="Peak 2 theoretical",
+        fig.add_trace(go.Scatter(x=t, y=c.p2 + off, mode="lines", name="Peak 2 true profile",
                                  line=dict(color=C_P2, width=2), hovertemplate="%{y:.2f} mAU"))
     if opt.show_noise_free and r.params.noise_sd > 0:
         fig.add_trace(go.Scatter(x=t, y=c.combined_true, mode="lines", name="Combined (noise-free)",
@@ -362,12 +388,35 @@ def chromatogram_figure(r, opt: Optional[DisplayOptions] = None, title: Optional
 
     if opt.show_zero_bias_ref and np.isfinite(r.zero_bias_time):
         fig.add_trace(go.Scatter(x=[r.zero_bias_time] * 2, y=[ymin, ymax * 1.04], mode="lines",
-                                 name=f"Zero-bias partition (theoretical ref.) {r.zero_bias_time:.4f} min",
+                                 name=f"Zero-bias split (needs the true peaks) {r.zero_bias_time:.4f} min",
                                  line=dict(color=C_REF, width=1.8, dash="dot"),
                                  hovertemplate="Zero-bias reference %{x:.4f} min<extra></extra>"))
 
     if opt.label_areas and ig.integrable:
-        _area_labels(fig, r, skim)
+        _area_labels(fig, r, skim, opt.report_scale)
+    if step == 4 and ig.integrable and skim is None:
+        fs = font_scale()
+        o = float(np.mean(off)) if np.ndim(off) else float(off)
+        # P1 -> P2 lies right of the dropline, P2 -> P1 left of it: point the labels outwards
+        for (a, b_, prof, col, txt, ax, ay) in ((ig.drop_time, ig.end_time, c.p1, C_P1,
+                                                 f"P1 → P2: {bal.pct_of_total(bal.lost1) * opt.report_scale:.3g} %",
+                                                 70, -60),
+                                                (ig.start_time, ig.drop_time, c.p2, C_P2,
+                                                 f"P2 → P1: {bal.pct_of_total(bal.gained1) * opt.report_scale:.3g} %",
+                                                 -70, -30)):
+            m = (t >= a) & (t <= b_)
+            if m.sum() < 2:
+                continue
+            i = np.flatnonzero(m)[int(np.argmax(prof[m]))]
+            fig.add_annotation(x=float(t[i]), y=float(prof[i] + o), text=f"<b>{txt}</b>", showarrow=True,
+                               arrowhead=2, arrowcolor=col, ax=ax * fs, ay=ay * fs,
+                               font=dict(color=col, size=round(13 * fs)), bgcolor="rgba(255,255,255,0.85)")
+    if step:
+        fs = font_scale()
+        fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.0, xanchor="left", yanchor="top",
+                           text=f"<b>Step {step} of 5</b> · {STEP_CAPTIONS.get(step, '')}", showarrow=False,
+                           align="left", font=dict(size=round(13 * fs), color=C_TEXT),
+                           bgcolor="rgba(255,255,255,0.9)", bordercolor="#d0d0d0", borderwidth=1, borderpad=5)
     if clickable:
         add_click_layer(fig, t, sig)
     _layout(fig, opt.height, title, opt.hovermode)
@@ -471,22 +520,26 @@ def method_panels_figure(r, skims: dict, height: int = 380) -> go.Figure:
 
 
 def dropline_position_figure(scan: pd.DataFrame, auto_time=None, manual_time=None, zero_time=None,
-                             height: int = 320, clickable: bool = False) -> go.Figure:
-    """Peak 1 bias as a function of where the dropline is placed (what-if)."""
+                             height: int = 320, clickable: bool = False, relative: bool = False) -> go.Figure:
+    """Peak 1 bias (pp, or % of peak 1 with ``relative``) as a function of where the dropline is placed."""
+    if relative:
+        theo = float((scan["int_pct1"] - scan["bias1"]).median())
+        scan = scan.assign(bias1=100.0 * scan["bias1"] / theo if theo > 0 else np.nan)
+    u = "% of P1" if relative else "pp"
     fig = go.Figure()
     fig.add_hline(y=0, line=dict(color="#bdbdbd", width=1))
     fig.add_trace(go.Scatter(
         x=scan["drop_time"], y=scan["bias1"], mode="lines", line=dict(color=C_SIG, width=2),
         name="P1 bias vs dropline position", customdata=scan[["int_pct1"]].to_numpy(),
-        hovertemplate="dropline %{x:.4f} min<br>P1 integrated %{customdata[0]:.3f} %<br>bias %{y:+.3f} pp<extra></extra>"))
+        hovertemplate="dropline %{x:.4f} min<br>P1 reported %{customdata[0]:.3f} %<br>bias %{y:+.3f} " + u + "<extra></extra>"))
 
     def mark(x, name, col, sym):
         if x is None or not np.isfinite(x):
             return
         y = float(np.interp(x, scan["drop_time"], scan["bias1"]))
-        fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", name=f"{name} ({x:.4f} min, {y:+.3f} pp)",
+        fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", name=f"{name} ({x:.4f} min, {y:+.3f} {u})",
                                  marker=dict(symbol=sym, size=12, color=col, line=dict(color="white", width=1.5)),
-                                 hovertemplate=f"{name}<br>%{{x:.4f}} min<br>bias %{{y:+.3f}} pp<extra></extra>"))
+                                 hovertemplate=f"{name}<br>%{{x:.4f}} min<br>bias %{{y:+.3f}} {u}<extra></extra>"))
 
     mark(auto_time, "Automatic", C_DROP, "diamond")
     mark(manual_time, "Manual", C_MANUAL, "circle")
@@ -499,7 +552,7 @@ def dropline_position_figure(scan: pd.DataFrame, auto_time=None, manual_time=Non
     b = scan["bias1"].to_numpy()
     marks = [v for v in (auto_time, manual_time, zero_time) if v is not None and np.isfinite(v)]
     mb = [abs(float(np.interp(v, x, b))) for v in marks]
-    band = max(3.0 * max(mb, default=0.0), 0.5)
+    band = max(3.0 * max(mb, default=0.0), 5.0 if relative else 0.5)
     inside = np.flatnonzero(np.abs(b) <= 1.5 * band)
     if inside.size > 1:
         xa, xb = x[inside[0]], x[inside[-1]]
@@ -507,7 +560,7 @@ def dropline_position_figure(scan: pd.DataFrame, auto_time=None, manual_time=Non
             xa, xb = min(xa, min(marks)), max(xb, max(marks))
         padx = 0.1 * (xb - xa)
         fig.update_xaxes(range=[xa - padx, xb + padx])
-    fig.update_yaxes(title_text="P1 bias (pp)", range=[-band, band])
+    fig.update_yaxes(title_text=f"P1 bias ({u})", range=[-band, band])
     fig.update_xaxes(title_text="Dropline position (min)")
     fig.update_layout(legend=dict(y=-0.3, yanchor="top"), margin=dict(b=40))
     return fig
@@ -602,60 +655,78 @@ def design_space_figure(df: pd.DataFrame, tolerance: float, relative: bool, min_
                              marker=dict(symbol="square", size=12, color="#cfcfcf")))
     _layout(fig, height, hovermode="closest")
     yt = [v for v in (0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50) if ar.min() * 0.99 <= v <= ar.max() * 1.01]
-    fig.update_yaxes(title_text="Peak 1 theoretical area (%)", tickvals=np.log10(yt), ticktext=[f"{v:g}" for v in yt],
+    fig.update_yaxes(title_text="Peak 1 true area (%)", tickvals=np.log10(yt), ticktext=[f"{v:g}" for v in yt],
                      showgrid=False)
     fig.update_xaxes(title_text="Resolution Rs (half height)", showgrid=False, showspikes=False)
     fig.update_layout(legend=dict(y=-0.15, yanchor="top"), margin=dict(b=40))
     return fig
 
 
-def sensitivity_figure(df: pd.DataFrame, variable_label: str, current: float, current_bias: float,
-                       current_rs: float, show_rs: bool = True, height: int = 360) -> go.Figure:
-    """P1 bias (left axis) and actual Rs (right axis) against one variable;
-    the current chromatogram is marked.  Non-integrable points are gaps,
+def sensitivity_figure(df: pd.DataFrame, variable_label: str, current: float, current_y: float,
+                       current_rs: float, show_rs: bool = True, height: int = 360, ycol: str = "bias1",
+                       ytitle: str = "Peak 1 bias (pp)", yunit: str = "pp", true_col: Optional[str] = None,
+                       limit: Optional[float] = None, limit_label: str = "") -> go.Figure:
+    """One quantity of the peak of interest (``ycol``: bias in pp, relative bias or the
+    reported %) and the actual Rs (right axis) against one variable; the current
+    chromatogram is marked.  For the reported %, ``true_col`` draws the true value
+    and ``limit`` a specification limit.  Non-integrable points are gaps,
     shoulder points are drawn hollow."""
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     d = df.sort_values("value")
-    fig.add_hline(y=0, line=dict(color=C_GRID, width=1.5))
-    fig.add_trace(go.Scatter(x=d["value"], y=d["bias1"], mode="lines", name="Peak 1 bias (pp)",
+    y = d[ycol]
+    fmt = "+.3f" if yunit != "%" or true_col is None else ".3f"
+    if true_col is None:
+        fig.add_hline(y=0, line=dict(color=C_GRID, width=1.5))
+    else:
+        fig.add_trace(go.Scatter(x=d["value"], y=d[true_col], mode="lines", name="True value",
+                                 line=dict(color=C_TEXT2, width=1.6, dash="dot"),
+                                 hovertemplate="%{x:.3g}<br>true %{y:.3f} %<extra></extra>"), secondary_y=False)
+    fig.add_trace(go.Scatter(x=d["value"], y=y, mode="lines", name=ytitle,
                              line=dict(color=C_P1, width=2.5),
                              customdata=np.c_[d["int_pct1"], d["integration_type"]],
-                             hovertemplate=("%{x:.3g}<br>bias %{y:+.3f} pp<br>P1 reported %{customdata[0]:.3f} %"
+                             hovertemplate=(f"%{{x:.3g}}<br>%{{y:{fmt}}} {yunit}<br>P1 reported %{{customdata[0]:.3f}} %"
                                             "<br>%{customdata[1]}<extra></extra>")), secondary_y=False)
     sh = d[d["integration_type"] == "Shoulder"]
     if len(sh):
-        fig.add_trace(go.Scatter(x=sh["value"], y=sh["bias1"], mode="markers", name="Shoulder split",
+        fig.add_trace(go.Scatter(x=sh["value"], y=sh[ycol], mode="markers", name="Shoulder split",
                                  marker=dict(symbol="circle-open", size=7, color=C_P1), hoverinfo="skip"),
                       secondary_y=False)
     ni = d[d["integration_type"] == "Non-integrable"]
     if len(ni):
-        fig.add_trace(go.Scatter(x=ni["value"], y=np.zeros(len(ni)), mode="markers", name="Non-integrable",
+        y0 = np.zeros(len(ni)) if true_col is None else ni[true_col].to_numpy(float)
+        fig.add_trace(go.Scatter(x=ni["value"], y=y0, mode="markers", name="Non-integrable",
                                  marker=dict(symbol="x-thin", size=8, line=dict(color="#a0a0a0", width=2)),
                                  hovertemplate="%{x:.3g}: non-integrable<extra></extra>"), secondary_y=False)
+    if limit is not None and np.isfinite(limit):
+        fig.add_hline(y=limit, line=dict(color="#d03b3b", width=2, dash="dash"),
+                      annotation=dict(text=limit_label or f"limit {limit:g} %", font=dict(color="#d03b3b")),
+                      annotation_position="top left")
     if show_rs:
         fig.add_trace(go.Scatter(x=d["value"], y=d["actual_rs"], mode="lines", name="Actual Rs (right axis)",
-                                 line=dict(color=C_TEXT2, width=1.6, dash="dot"),
+                                 line=dict(color=C_TEXT2, width=1.6, dash="dashdot"), opacity=0.6,
                                  hovertemplate="%{x:.3g}<br>Rs %{y:.2f}<extra></extra>"), secondary_y=True)
     if np.isfinite(current):
         fig.add_vline(x=current, line=dict(color=C_DROP, width=1.5, dash="dash"))
-        if np.isfinite(current_bias):
-            fig.add_trace(go.Scatter(x=[current], y=[current_bias], mode="markers", name="Current chromatogram",
+        if np.isfinite(current_y):
+            fig.add_trace(go.Scatter(x=[current], y=[current_y], mode="markers", name="Current chromatogram",
                                      marker=dict(size=12, color=C_DROP, line=dict(color="white", width=2)),
-                                     hovertemplate="current<br>bias %{y:+.3f} pp<extra></extra>"), secondary_y=False)
+                                     hovertemplate=f"current<br>%{{y:{fmt}}} {yunit}<extra></extra>"),
+                          secondary_y=False)
     _layout(fig, height, hovermode="closest")
     fig.update_xaxes(title_text=variable_label)
-    fig.update_yaxes(title_text="Peak 1 bias (pp)", secondary_y=False, zeroline=False)
+    fig.update_yaxes(title_text=ytitle, secondary_y=False, zeroline=False)
     fig.update_yaxes(title_text="Actual Rs", secondary_y=True, showgrid=False, rangemode="tozero")
     fig.update_layout(legend=dict(y=-0.25, yanchor="top"), margin=dict(b=40))
     return fig
 
 
 def grid_map_figure(df: pd.DataFrame, xlabel: str, ylabel: str, current=None, tolerance: Optional[float] = None,
-                    log_y: bool = False, log_x: bool = False, height: int = 520) -> go.Figure:
+                    log_y: bool = False, log_x: bool = False, height: int = 520, zcol: str = "bias1",
+                    ztitle: str = "P1 bias (pp)", zunit: str = "pp") -> go.Figure:
     """Signed P1 bias over two variables (diverging colours, white = 0),
     non-integrable cells grey, optional |bias| = tolerance contours, current
     point marked."""
-    piv = df.pivot(index="y", columns="x", values="bias1").sort_index().sort_index(axis=1)
+    piv = df.pivot(index="y", columns="x", values=zcol).sort_index().sort_index(axis=1)
     stp = df.pivot(index="y", columns="x", values="status_code").reindex_like(piv)
     tpe = df.pivot(index="y", columns="x", values="integration_type").reindex_like(piv)
     pct = df.pivot(index="y", columns="x", values="int_pct1").reindex_like(piv)
@@ -671,17 +742,17 @@ def grid_map_figure(df: pd.DataFrame, xlabel: str, ylabel: str, current=None, to
                              showscale=False, hoverinfo="skip"))
     fig.add_trace(go.Heatmap(
         x=xp, y=yp, z=Z, zmin=-lim, zmax=lim, zmid=0, colorscale=[[0, "#1f5fae"], [0.5, "#f7f7f7"], [1, "#c4511a"]],
-        colorbar=dict(title=dict(text="P1 bias (pp)", side="top"), len=0.85, thickness=14),
+        colorbar=dict(title=dict(text=ztitle, side="top"), len=0.85, thickness=14),
         customdata=np.dstack([np.broadcast_to(xs[None, :], Z.shape), np.broadcast_to(ys[:, None], Z.shape),
                               pct.to_numpy(float), tpe.to_numpy(object)]),
         hovertemplate=(f"{xlabel} %{{customdata[0]:.3g}}<br>{ylabel} %{{customdata[1]:.3g}}<br>"
-                       "bias %{z:+.3f} pp<br>P1 reported %{customdata[2]:.3f} %<br>%{customdata[3]}<extra></extra>")))
+                       f"bias %{{z:+.3f}} {zunit}<br>P1 reported %{{customdata[2]:.3f}} %<br>%{{customdata[3]}}<extra></extra>")))
     if tolerance:
         A = np.where(integ, np.abs(Z), 1e9)
         fig.add_trace(go.Contour(x=xp, y=yp, z=A, contours=dict(start=tolerance, end=tolerance, size=1,
                                                                 coloring="none"),
                                  line=dict(color="#00a383", width=3), showscale=False, hoverinfo="skip",
-                                 name=f"|bias| = {tolerance:g} pp", showlegend=True))
+                                 name=f"|bias| = {tolerance:g} {zunit}", showlegend=True))
     if current is not None and all(np.isfinite(current)):
         cx = np.log10(current[0]) if log_x else current[0]
         cy = np.log10(current[1]) if log_y else current[1]
@@ -698,6 +769,110 @@ def grid_map_figure(df: pd.DataFrame, xlabel: str, ylabel: str, current=None, to
     fig.update_xaxes(title_text=xlabel, showgrid=False, showspikes=False, **(_ticks(xs) if log_x else {}))
     fig.update_yaxes(title_text=ylabel, showgrid=False, **(_ticks(ys) if log_y else {}))
     fig.update_layout(legend=dict(y=-0.15, yanchor="top"), margin=dict(b=40))
+    return fig
+
+
+DECISION_COLORS = {"correct_pass": "#cfe9d6", "correct_fail": "#d9dde8", "false_fail": "#f6c46a",
+                   "false_pass": "#e0474c", "no_result": "#bdbdbd"}
+DECISION_NAMES = {"correct_pass": "Correct: complies", "correct_fail": "Correct: does not comply",
+                  "false_fail": "Wrong: false fail", "false_pass": "Wrong: false pass",
+                  "no_result": "No result (not integrable)"}
+
+
+def decision_map_figure(df: pd.DataFrame, codes, xlabel: str, ylabel: str, current=None, log_y: bool = False,
+                        log_x: bool = False, height: int = 520, spec_text: str = "") -> go.Figure:
+    """Map of the specification decision over two variables: would the reported
+    value lead to the same decision as the true value?  ``codes`` holds one
+    outcome code (analysis_engine.SPEC_OUTCOMES) per row of ``df``."""
+    order = list(DECISION_COLORS)
+    d = df.assign(code=np.asarray(codes, dtype=object))
+    d["z"] = [order.index(c) for c in d["code"]]
+    piv = d.pivot(index="y", columns="x", values="z").sort_index().sort_index(axis=1)
+    pct = d.pivot(index="y", columns="x", values="rep_report").reindex_like(piv)
+    tru = d.pivot(index="y", columns="x", values="true_report").reindex_like(piv)
+    xs, ys = piv.columns.to_numpy(float), piv.index.to_numpy(float)
+    xp = np.log10(xs) if log_x else xs
+    yp = np.log10(ys) if log_y else ys
+    Z = piv.to_numpy(float)
+    n = len(order)
+    cs = []
+    for k, c in enumerate(order):
+        cs += [[k / n, DECISION_COLORS[c]], [(k + 1) / n, DECISION_COLORS[c]]]
+    names = np.array([DECISION_NAMES[c] for c in order], dtype=object)
+    fig = go.Figure()
+    fig.add_trace(go.Heatmap(
+        x=xp, y=yp, z=Z + 0.5, zmin=0, zmax=n, colorscale=cs, showscale=False,
+        customdata=np.dstack([np.broadcast_to(xs[None, :], Z.shape), np.broadcast_to(ys[:, None], Z.shape),
+                              pct.to_numpy(float), tru.to_numpy(float), names[Z.astype(int)]]),
+        hovertemplate=(f"{xlabel} %{{customdata[0]:.3g}}<br>{ylabel} %{{customdata[1]:.3g}}<br>"
+                       "reported %{customdata[2]:.3f} % · true %{customdata[3]:.3f} %<br>"
+                       "<b>%{customdata[4]}</b><extra></extra>")))
+    present = set(d["code"])
+    for c in order:
+        if c in present:
+            fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=DECISION_NAMES[c],
+                                     marker=dict(symbol="square", size=13, color=DECISION_COLORS[c])))
+    if current is not None and all(np.isfinite(current)):
+        cx = np.log10(current[0]) if log_x else current[0]
+        cy = np.log10(current[1]) if log_y else current[1]
+        fig.add_trace(go.Scatter(x=[cx], y=[cy], mode="markers", name="Current chromatogram",
+                                 marker=dict(symbol="x", size=14, color=C_TEXT, line=dict(color="white", width=1.5)),
+                                 hoverinfo="skip"))
+    _layout(fig, height, title=spec_text or None, hovermode="closest")
+
+    def _ticks(vals):
+        cand = [v for v in (0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100) if vals.min() * 0.99 <= v <= vals.max() * 1.01]
+        return dict(tickvals=np.log10(cand), ticktext=[f"{v:g}" for v in cand])
+    fig.update_xaxes(title_text=xlabel, showgrid=False, showspikes=False, **(_ticks(xs) if log_x else {}))
+    fig.update_yaxes(title_text=ylabel, showgrid=False, **(_ticks(ys) if log_y else {}))
+    fig.update_layout(legend=dict(y=-0.15, yanchor="top"), margin=dict(b=40))
+    return fig
+
+
+def tornado_figure(df: pd.DataFrame, limit: Optional[float] = None, limit_label: str = "",
+                   height: Optional[int] = None) -> go.Figure:
+    """Reported % of the peak of interest when each input moves down (blue) or up
+    (orange) by its step; vertical lines: current reported value, true value and
+    the specification limit."""
+    rep0, true0, peak = df.attrs["reported"], df.attrs["true"], df.attrs["peak"]
+    d = df.iloc[::-1]
+    span = float(np.nanmax(np.abs(d[["delta_low", "delta_high"]].to_numpy(float)))) if len(d) else 0.0
+    span = span if np.isfinite(span) and span > 0 else 1.0
+    labels = [f"{a} ({b})" for a, b in zip(d["input"], d["step"])]
+    fig = go.Figure()
+    for side, col, nm in (("low", C_P1, "Input decreased"), ("high", C_P2, "Input increased")):
+        delta = d[f"delta_{side}"].to_numpy(float)
+        val = d[f"reported_{side}"].to_numpy(float)
+        rel = d[f"rel_bias_{side}"].to_numpy(float)
+        txt = [f"{v}" for v in d[f"{side}_value"]]
+        shown_txt = [t if np.isfinite(dl) and abs(dl) >= 0.12 * span else "" for t, dl in zip(txt, delta)]
+        fig.add_trace(go.Bar(
+            y=labels, x=np.nan_to_num(delta), base=rep0, orientation="h", name=nm, marker_color=col,
+            opacity=0.85, text=shown_txt, textposition="outside", cliponaxis=False,
+            customdata=np.c_[val, delta, rel, d[f"type_{side}"].to_numpy(object), txt],
+            hovertemplate=("%{y}<br>input = %{customdata[4]}<br>reported %{customdata[0]:.4f} % "
+                           "(%{customdata[1]:+.4f} pp)<br>bias %{customdata[2]:+.2f} % of the peak<br>"
+                           "%{customdata[3]}<extra>" + nm + "</extra>")))
+        bad = ~np.isfinite(val)
+        if bad.any():
+            fig.add_trace(go.Scatter(y=np.array(labels)[bad], x=[rep0] * int(bad.sum()), mode="markers",
+                                     marker=dict(symbol="x-thin", size=12, line=dict(color="#7a7a7a", width=2)),
+                                     name="No result", showlegend=side == "low", hoverinfo="skip"))
+    fs = font_scale()
+    marks = [(rep0, C_SIG, "solid", f"reported {rep0:.3g} %"), (true0, C_TEXT2, "dot", f"true {true0:.3g} %")]
+    if limit is not None and np.isfinite(limit):
+        marks.append((limit, "#d03b3b", "dash", limit_label or f"limit {limit:g} %"))
+    # labels above the plot, alternating heights so close lines stay readable
+    for j, (x, col, dash, txt) in enumerate(sorted(marks, key=lambda m: m[0])):
+        fig.add_vline(x=x, line=dict(color=col, width=2 if dash != "dot" else 1.5, dash=dash))
+        fig.add_annotation(x=x, y=1.0, yref="paper", yanchor="bottom", yshift=2 + 15 * (j % 2), text=txt,
+                           showarrow=False, font=dict(size=round(11 * fs), color=col))
+    _layout(fig, height or 130 + 46 * len(df), hovermode="closest")
+    fig.update_layout(barmode="overlay", bargap=0.35, margin=dict(t=int(48 * fs), b=int(95 * fs)),
+                      legend=dict(orientation="h", y=-0.2 - 0.03 * (6 - min(len(df), 6)), yanchor="top",
+                                  x=0, xanchor="left"))
+    fig.update_xaxes(title_text=f"Reported % area of peak {peak}")
+    fig.update_yaxes(showgrid=False)
     return fig
 
 
@@ -748,7 +923,7 @@ def waterfall_figure(bal, peak: int = 1, height: int = 360) -> go.Figure:
         increasing=dict(marker=dict(color="#00a383")), decreasing=dict(marker=dict(color="#c4511a")),
         totals=dict(marker=dict(color=colr)),
         hovertemplate="%{x}: %{text}<extra></extra>"))
-    _layout(fig, height, title=f"Peak {peak}: from theoretical to integrated % area (percentage points)",
+    _layout(fig, height, title=f"Peak {peak}: from true to reported % area (percentage points)",
             hovermode="closest")
     fig.update_yaxes(title_text="% of area")
     vals = np.cumsum([s[1] for s in steps[:-1]])
@@ -803,9 +978,9 @@ def comparison_figure(results: Sequence, shared_axes: bool = True, ncols: int = 
                 px_, py_ = _polygon(xs, ys, bs)
                 fig.add_trace(go.Scatter(x=px_, y=py_, fill="toself", fillcolor=fc, line=dict(width=0),
                                          name=nm, legendgroup=nm, showlegend=first, hoverinfo="skip"), row, col)
-        fig.add_trace(go.Scatter(x=t, y=c.p1 + off, line=dict(color=C_P1, width=1.6), name="Peak 1 theoretical",
+        fig.add_trace(go.Scatter(x=t, y=c.p1 + off, line=dict(color=C_P1, width=1.6), name="Peak 1 true profile",
                                  legendgroup="p1", showlegend=first, hovertemplate="P1 %{y:.3f}<extra></extra>"), row, col)
-        fig.add_trace(go.Scatter(x=t, y=c.p2 + off, line=dict(color=C_P2, width=1.6), name="Peak 2 theoretical",
+        fig.add_trace(go.Scatter(x=t, y=c.p2 + off, line=dict(color=C_P2, width=1.6), name="Peak 2 true profile",
                                  legendgroup="p2", showlegend=first, hovertemplate="P2 %{y:.3f}<extra></extra>"), row, col)
         fig.add_trace(go.Scatter(x=t, y=c.signal, line=dict(color=C_SIG, width=1.8), name="Combined signal",
                                  legendgroup="sig", showlegend=first,
@@ -898,7 +1073,7 @@ def binned_stats(df: pd.DataFrame, x: str, edges, y: str = "bias1") -> pd.DataFr
 
 
 def binned_bias_figure(df: pd.DataFrame, x: str, edges, xtitle: str, by_type: bool = False,
-                       height: int = 360) -> go.Figure:
+                       height: int = 360, unit: str = "pp") -> go.Figure:
     fig = go.Figure()
     groups = [("All integrated", df, "#2b2b2b")]
     if by_type:
@@ -916,13 +1091,13 @@ def binned_bias_figure(df: pd.DataFrame, x: str, edges, xtitle: str, by_type: bo
         fig.add_trace(go.Scatter(x=st["center"], y=st["mean"], mode="lines+markers", name=f"{name}: mean",
                                  line=dict(color=colr, width=2), marker=dict(size=6),
                                  customdata=np.c_[st["n"], st["sd"], st["median"]],
-                                 hovertemplate=("%{x:.3f}<br>mean %{y:.4f} pp<br>median %{customdata[2]:.4f}"
+                                 hovertemplate=("%{x:.3f}<br>mean %{y:.4f} " + unit + "<br>median %{customdata[2]:.4f}"
                                                 "<br>SD %{customdata[1]:.4f}<br>n = %{customdata[0]:,}<extra>"
                                                 + name + "</extra>")))
     fig.add_hline(y=0, line=dict(color="#bdbdbd", width=1))
     _layout(fig, height, hovermode="closest")
     fig.update_xaxes(title_text=xtitle)
-    fig.update_yaxes(title_text="Peak 1 bias (percentage points)")
+    fig.update_yaxes(title_text="Peak 1 bias (percentage points)" if unit == "pp" else "Peak 1 bias (% of peak 1)")
     return fig
 
 
@@ -932,7 +1107,7 @@ def _rgba(hex_color, a):
 
 
 def box_by_category_figure(df: pd.DataFrame, cat: str, xtitle: str, height: int = 360,
-                           color_map: Optional[dict] = None) -> go.Figure:
+                           color_map: Optional[dict] = None, unit: str = "pp") -> go.Figure:
     """Pre-computed box plots (quartiles, 5/95th percentile whiskers)."""
     fig = go.Figure()
     for key, sub in df.groupby(cat, observed=True):
@@ -949,7 +1124,7 @@ def box_by_category_figure(df: pd.DataFrame, cat: str, xtitle: str, height: int 
     _layout(fig, height, hovermode="closest")
     fig.update_layout(showlegend=False, boxmode="overlay")
     fig.update_xaxes(title_text=xtitle, type="category", tickangle=0, tickfont=dict(size=11))
-    fig.update_yaxes(title_text="Peak 1 bias (pp) · whiskers 5–95th pct")
+    fig.update_yaxes(title_text=f"Peak 1 bias ({unit}) · whiskers 5–95th pct")
     return fig
 
 
@@ -977,7 +1152,7 @@ def success_rate_figure(all_df: pd.DataFrame, edges, height: int = 360) -> go.Fi
 
 
 def heatmap_figure(df: pd.DataFrame, rs_edges, area_edges, stat: str = "mean", min_n: int = 20,
-                   height: int = 460) -> go.Figure:
+                   height: int = 460, unit: str = "pp") -> go.Figure:
     rc = pd.cut(df["resolution"], bins=rs_edges, include_lowest=True)
     ac = pd.cut(df["p1_area_pct"], bins=area_edges, include_lowest=True)
     g = df.groupby([ac, rc], observed=False)["bias1"]
@@ -989,9 +1164,9 @@ def heatmap_figure(df: pd.DataFrame, rs_edges, area_edges, stat: str = "mean", m
     yc = 0.5 * (np.asarray(area_edges[:-1]) + np.asarray(area_edges[1:]))
     zmax = float(np.nanmax(np.abs(z))) if np.isfinite(z).any() else 1.0
     if stat == "mean":
-        cs, zmin, zmx, title = DIVERGING, -zmax, zmax, "Mean P1 bias (pp)"
+        cs, zmin, zmx, title = DIVERGING, -zmax, zmax, f"Mean P1 bias ({unit})"
     else:
-        cs, zmin, zmx, title = [[0, "#f2f2f2"], [1, "#11427d"]], 0, zmax, "Mean |P1 bias| (pp)"
+        cs, zmin, zmx, title = [[0, "#f2f2f2"], [1, "#11427d"]], 0, zmax, f"Mean |P1 bias| ({unit})"
     fig = go.Figure(go.Heatmap(x=xc, y=yc, z=z, colorscale=cs, zmin=zmin, zmax=zmx,
                                customdata=n.values, colorbar=dict(title=dict(text=title, side="right")),
                                hovertemplate="Rs %{x:.3f}<br>P1 area %{y:.2f} %<br>" + title +
@@ -999,7 +1174,7 @@ def heatmap_figure(df: pd.DataFrame, rs_edges, area_edges, stat: str = "mean", m
                                xgap=1, ygap=1))
     _layout(fig, height, hovermode="closest")
     fig.update_xaxes(title_text="Resolution (Rs)", showspikes=False)
-    fig.update_yaxes(title_text="Peak 1 theoretical area (%)")
+    fig.update_yaxes(title_text="Peak 1 true area (%)")
     return fig
 
 
@@ -1085,9 +1260,9 @@ def _draw_mpl(ax, r, opt: DisplayOptions, xr=None, yr=None, legend=True, compact
     if opt.show_baseline:
         ax.plot(t, base_int, color=C_BASE, lw=1.0, label="Integration baseline")
     if opt.show_p1:
-        ax.plot(t, c.p1 + off, color=C_P1, lw=1.4, label="Peak 1 theoretical")
+        ax.plot(t, c.p1 + off, color=C_P1, lw=1.4, label="Peak 1 true profile")
     if opt.show_p2:
-        ax.plot(t, c.p2 + off, color=C_P2, lw=1.4, label="Peak 2 theoretical")
+        ax.plot(t, c.p2 + off, color=C_P2, lw=1.4, label="Peak 2 true profile")
     if opt.show_signal:
         ax.plot(t, c.signal, color=C_SIG, lw=1.5, label="Combined signal")
     if auto_drop_time is not None and np.isfinite(auto_drop_time) and opt.show_dropline:
@@ -1212,10 +1387,11 @@ def _anim_text(fr, i):
     r, row = fr.results[i], fr.table.iloc[i]
     unit = f" {fr.unit}" if fr.unit and fr.unit != "×" else ""
     val = f"×{row['value']:.3g}" if fr.unit == "×" else f"{row['value']:.4g}{unit}"
-    bias = f"{row['bias1']:+.3f} pp" if np.isfinite(row["bias1"]) else "n/a"
+    bias = (f"{row['bias1']:+.3f} pp ({row['rel_bias1']:+.1f} %)" if np.isfinite(row["bias1"]) and "rel_bias1" in row
+            else (f"{row['bias1']:+.3f} pp" if np.isfinite(row["bias1"]) else "n/a"))
     p1 = f"{row['int_pct1']:.3f} %" if np.isfinite(row["int_pct1"]) else "not integrated"
     return (f"{fr.label} = {val}   ·   Rs {row['actual_rs']:.3f}   ·   {row['integration_type']}   ·   "
-            f"P1 {p1} (theoretical {row['theo_pct1']:.3g} %)   ·   P1 bias {bias}")
+            f"P1 {p1} (true {row['theo_pct1']:.3g} %)   ·   P1 bias {bias}")
 
 
 ANIM_Y_FIXED, ANIM_Y_FIT, ANIM_Y_MINOR = "fixed", "fit", "minor"
@@ -1237,7 +1413,8 @@ def anim_y_tops(fr, y_mode: str) -> np.ndarray:
 
 
 def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = True,
-                     minor_detail: bool = False, show_profiles: bool = True, y_mode: Optional[str] = None) -> go.Figure:
+                     minor_detail: bool = False, show_profiles: bool = True, y_mode: Optional[str] = None,
+                     relative: bool = False) -> go.Figure:
     """Plotly animation: chromatogram (top) and Rs / P1 bias building up (bottom).
 
     ``y_mode``: fixed (tallest frame), fit (each frame) or minor (smaller peak,
@@ -1250,6 +1427,8 @@ def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = T
     off = fr.results[0].chrom.baseline_true
     off = float(np.mean(off)) if np.ndim(off) else float(off)
     tab = fr.table
+    bcol, blab, bu = (("rel_bias1", "P1 bias (% of P1)", "%") if relative and "rel_bias1" in tab
+                      else ("bias1", "P1 bias (pp)", "pp"))
     xv = tab["value"].to_numpy()
     fig = make_subplots(rows=2, cols=1, row_heights=[0.68, 0.32], vertical_spacing=0.12,
                         specs=[[{}], [{"secondary_y": True}]])
@@ -1291,9 +1470,9 @@ def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = T
             go.Scatter(x=xv[sl], y=tab["actual_rs"].to_numpy()[sl], mode="lines+markers",
                        line=dict(color=C_SIG, width=2), marker=dict(size=5), name="Rs (actual)",
                        hovertemplate="%{x:.4g}: Rs %{y:.3f}<extra></extra>"),
-            go.Scatter(x=xv[sl], y=tab["bias1"].to_numpy()[sl], mode="lines+markers",
-                       line=dict(color=C_P1, width=2), marker=dict(size=5), name="P1 bias (pp)",
-                       hovertemplate="%{x:.4g}: bias %{y:+.4f} pp<extra></extra>"),
+            go.Scatter(x=xv[sl], y=tab[bcol].to_numpy()[sl], mode="lines+markers",
+                       line=dict(color=C_P1, width=2), marker=dict(size=5), name=blab,
+                       hovertemplate="%{x:.4g}: bias %{y:+.4f} " + bu + "<extra></extra>"),
         ]
 
     _frame_traces = frame_traces
@@ -1314,7 +1493,7 @@ def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = T
     # faint full curves (static) so the bottom panel shows where the animation is heading
     fig.add_trace(go.Scatter(x=xv, y=tab["actual_rs"], mode="lines", line=dict(color="rgba(43,43,43,0.18)", width=1),
                              hoverinfo="skip", showlegend=False), row=2, col=1, secondary_y=False)
-    fig.add_trace(go.Scatter(x=xv, y=tab["bias1"], mode="lines", line=dict(color="rgba(37,125,224,0.22)", width=1),
+    fig.add_trace(go.Scatter(x=xv, y=tab[bcol], mode="lines", line=dict(color="rgba(37,125,224,0.22)", width=1),
                              hoverinfo="skip", showlegend=False), row=2, col=1, secondary_y=True)
     names = [f"{v:.6g}" for v in xv]
     frames = []
@@ -1333,10 +1512,10 @@ def animation_figure(fr, height: int = 760, frame_ms: int = 150, trail: bool = T
     rs = tab["actual_rs"].to_numpy()
     fig.update_yaxes(range=[0, max(2.2, (float(np.nanmax(rs)) if np.isfinite(rs).any() else 0.0) * 1.08)], title_text="Rs (actual)", row=2, col=1,
                      secondary_y=False)
-    b = tab["bias1"].to_numpy()
+    b = tab[bcol].to_numpy()
     bmax = float(np.nanmax(np.abs(b))) if np.isfinite(b).any() else 1.0
     bmax = max(bmax * 1.15, 0.01)
-    fig.update_yaxes(range=[-bmax, bmax], title_text="P1 bias (pp)", row=2, col=1, secondary_y=True,
+    fig.update_yaxes(range=[-bmax, bmax], title_text=blab, row=2, col=1, secondary_y=True,
                      showgrid=False, color=C_P1, zeroline=True, zerolinecolor="rgba(37,125,224,0.35)",
                      tickmode="auto", nticks=6)
     play = dict(frame=dict(duration=frame_ms, redraw=True), fromcurrent=True, transition=dict(duration=0),
@@ -1365,7 +1544,7 @@ def _anim_annotation(text):
 
 
 def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_detail=False, show_profiles=True,
-                     y_mode: Optional[str] = None):
+                     y_mode: Optional[str] = None, relative: bool = False):
     """Yield one RGB PIL image per frame index in ``i_list`` (matplotlib rendering)."""
     from PIL import Image
     plt = _mpl()
@@ -1376,7 +1555,8 @@ def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_det
     tab = fr.table
     xv = tab["value"].to_numpy()
     rs = tab["actual_rs"].to_numpy()
-    b = tab["bias1"].to_numpy()
+    bcol, blab = (("rel_bias1", "P1 bias (% of P1)") if relative and "rel_bias1" in tab else ("bias1", "P1 bias (pp)"))
+    b = tab[bcol].to_numpy()
     bmax = max((float(np.nanmax(np.abs(b))) if np.isfinite(b).any() else 1.0) * 1.15, 0.01)
     x0, x1 = fr.x_range
     off0 = fr.results[0].chrom.baseline_true
@@ -1420,7 +1600,7 @@ def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_det
             axb.plot(xv, rs, color=C_SIG, alpha=0.18, lw=1)
             axb.plot(xv[sl], rs[sl], color=C_SIG, lw=1.8, marker="o", ms=3, label="Rs (actual)")
             axr.plot(xv, b, color=C_P1, alpha=0.22, lw=1)
-            axr.plot(xv[sl], b[sl], color=C_P1, lw=1.8, marker="o", ms=3, label="P1 bias (pp)")
+            axr.plot(xv[sl], b[sl], color=C_P1, lw=1.8, marker="o", ms=3, label=blab)
             axr.axhline(0, color=C_P1, lw=0.6, alpha=0.4)
             pad = 0.04 * (xv.max() - xv.min() or 1)
             axb.set_xlim(xv.min() - pad, xv.max() + pad)
@@ -1430,7 +1610,7 @@ def _anim_mpl_frames(fr, i_list, size=(9.0, 5.6), dpi=100, trail=True, minor_det
             axb.set_ylabel("Rs (actual)")
             axr.yaxis.tick_right()
             axr.yaxis.set_label_position("right")
-            axr.set_ylabel("P1 bias (pp)", color=C_P1)
+            axr.set_ylabel(blab, color=C_P1)
             axr.tick_params(axis="y", colors=C_P1)
             axr.grid(False)
             axr.spines["right"].set_visible(True)

@@ -567,6 +567,100 @@ def scenario_checks():
           need <= set(d.index) and "P1 area (%)" not in d.index, ", ".join(d.index))
 
 
+def reporting_checks():
+    """v1.5: relative bias, headline, result chain, specification decision, tornado, data entry."""
+    from analysis_engine import (rel_bias, headline, result_chain, peak_values, SpecLimit, spec_decision,
+                                 spec_decision_codes, round_half_up, SPEC_NMT, SPEC_NLT)
+    from simulation_engine import (tornado_table, true_pct_for_reported, parameters_from_observation,
+                                   fwhm_from_observation, symmetry_from_observation, WIDTH_TANGENT,
+                                   WIDTH_PLATES, WIDTH_FWHM, SHAPE_BA, SHAPE_AS)
+    import visualization as viz
+    log("")
+    log("Reportable result, specification limit and data entry (v1.5)")
+    check("Relative bias: -1 pp on a 10 % peak is -10 % of the peak", abs(rel_bias(-1.0, 10.0) + 10.0) < 1e-12)
+    S = IntegrationSettings()
+    base = ChromatogramParameters(p1_area_pct=5.0, target_resolution=1.0)
+    r = simulate(base, S)
+    b = r.balance
+    check("Relative bias = 100 x bias / true % for both peaks",
+          abs(b.rel_bias1 - 100 * b.bias1 / 5.0) < 1e-12 and abs(b.rel_bias2 - 100 * b.bias2 / 95.0) < 1e-12)
+    v = peak_values(r, None, 1, 1.0)
+    check("Reported - true = bias (pp), peak 1", abs(v["reported"] - v["true"] - v["bias_pp"]) < 1e-12)
+    v2 = peak_values(r, None, 1, 0.4)
+    check("Report scale changes % values and pp but not the relative bias",
+          abs(v2["reported"] - 0.4 * v["reported"]) < 1e-12 and abs(v2["bias_pp"] - 0.4 * v["bias_pp"]) < 1e-12
+          and abs(v2["rel_bias"] - v["rel_bias"]) < 1e-9)
+    h = headline(r, None, 1, 1.0)
+    check("Headline states 'low' and the relative size for an underestimated peak",
+          "low" in h and f"{abs(v['rel_bias']):.1f}" in h, h[:70])
+    ch = result_chain(r, None, 1, 1.0)
+    check("Result chain has five stages", len(ch) == 5)
+    figs_ok = True
+    for k in range(6):
+        try:
+            viz.chromatogram_figure(r, viz.DisplayOptions(step=k))
+        except Exception:
+            figs_ok = False
+    check("Step-by-step chromatogram builds for steps 0-5", figs_ok)
+
+    # rounding and specification decision
+    check("Round half up: 0.145 -> 0.15, 0.144 -> 0.14, 2.5 -> 3 (0 dec.)",
+          round_half_up(0.145, 2) == 0.15 and round_half_up(0.144, 2) == 0.14 and round_half_up(2.5, 0) == 3)
+    nmt = SpecLimit(enabled=True, peak=1, kind=SPEC_NMT, value=4.5, decimals=2)
+    d = spec_decision(5.0, 4.306, nmt)
+    check("NMT: true 5.00 > 4.5 but reported 4.31 <= 4.5 is a false pass", d["code"] == "false_pass", d["code"])
+    check("NMT: true and reported both below the limit is a correct pass",
+          spec_decision(4.0, 3.9, nmt)["code"] == "correct_pass")
+    check("NMT: reported above, true below is a false fail", spec_decision(4.4, 4.6, nmt)["code"] == "false_fail")
+    check("NMT: on the limit after rounding complies (4.504 -> 4.50)",
+          spec_decision(4.0, 4.504, nmt)["reported_complies"])
+    nlt = SpecLimit(enabled=True, peak=1, kind=SPEC_NLT, value=98.0, decimals=1)
+    check("NLT: true 98.2 complies, reported 97.9 does not -> false fail",
+          spec_decision(98.2, 97.9, nlt)["code"] == "false_fail")
+    sc = SpecLimit(enabled=True, peak=1, kind=SPEC_NMT, value=0.5, decimals=2, pair_share=10.0)
+    ds = spec_decision(5.0, 4.306, sc)
+    check("Pair share 10 %: limit applies to 10 % of the pair value (0.50 true, 0.43 reported)",
+          ds["true_rounded"] == 0.5 and ds["reported_rounded"] == 0.43 and ds["code"] == "correct_pass",
+          f"{ds['true_rounded']} / {ds['reported_rounded']}")
+    codes = spec_decision_codes(np.array([5.0, 4.4, 4.0, 4.0]), np.array([4.3, 4.6, 3.9, np.nan]), nmt)
+    check("Vectorised decision codes equal the scalar ones",
+          [str(c) for c in codes] == ["false_pass", "false_fail", "correct_pass", "no_result"], str(list(codes)))
+
+    # tornado: every bar is a direct simulation
+    tt = tornado_table(base, S)
+    row = tt[tt.input.str.startswith("Resolution")].iloc[0]
+    r_lo = simulate(base.copy(target_resolution=1.0 - 0.1), S)
+    r_hi = simulate(base.copy(target_resolution=1.0 + 0.1), S)
+    check("Tornado Rs bars equal direct simulations at Rs 0.9 and 1.1",
+          abs(row.reported_low - r_lo.balance.int_pct1) < 1e-9 and abs(row.reported_high - r_hi.balance.int_pct1) < 1e-9)
+    row = tt[tt.input.str.startswith("Peak 2 symmetry")].iloc[0]
+    r_s = simulate(base.copy(symmetry2=1.1), S)
+    check("Tornado As2 bar equals a direct simulation", abs(row.reported_high - r_s.balance.int_pct1) < 1e-9)
+    check("Tornado rows sorted by swing (largest first)", bool((np.diff(tt.swing.to_numpy()) <= 1e-12).all()))
+
+    # data entry
+    t_r = 10.0
+    fw = 0.1
+    check("Width conversions: tangent W -> FWHM = 0.5887 W; plates N -> FWHM = tR sqrt(5.54/N)",
+          abs(fwhm_from_observation(WIDTH_TANGENT, fw / 0.58871, t_r) - fw) < 1e-4
+          and abs(fwhm_from_observation(WIDTH_PLATES, 5.54 * (t_r / fw) ** 2, t_r) - fw) < 1e-9
+          and fwhm_from_observation(WIDTH_FWHM, fw, t_r) == fw)
+    check("Shape conversion: b/a 1.6 -> As 1.3; As passes through",
+          abs(symmetry_from_observation(SHAPE_BA, 1.6) - 1.3) < 1e-12 and symmetry_from_observation(SHAPE_AS, 1.2) == 1.2)
+    obs = dict(t1=5.0, t2=5.3, width_kind=WIDTH_FWHM, w1=base.fwhm1, w2=base.fwhm2,
+               shape_kind=SHAPE_BA, s1=1.0, s2=1.6)
+    p_obs, warns = parameters_from_observation(obs, base)
+    check("Data entry: fixed retention times, entered FWHM and As kept",
+          p_obs.rt_mode == RT_MODE_FIXED and p_obs.t1 == 5.0 and p_obs.t2 == 5.3
+          and abs(p_obs.fwhm2 - base.fwhm2) < 1e-12 and abs(p_obs.symmetry2 - 1.3) < 1e-12)
+    inv = true_pct_for_reported(base, S, r.balance.int_pct1)
+    check("Inversion: the true % that reproduces the reported value is recovered (5 %)",
+          inv["ok"] and abs(inv["true_pct1"] - 5.0) < 1e-5, f"{inv['true_pct1']:.7f}")
+    rr = simulate(base.copy(p1_area_pct=inv["true_pct1"]), S)
+    check("Inversion round trip: simulating the recovered true % reports the observed value",
+          abs(rr.balance.int_pct1 - r.balance.int_pct1) < 1e-5)
+
+
 def main():
     log("=" * 78)
     log("SCIENTIFIC VALIDATION REPORT - Chromatogram Simulator and Integration Explorer")
@@ -669,6 +763,7 @@ def main():
     scenario_checks()
     sign_convention_checks()
     teaching_checks()
+    reporting_checks()
 
     log("")
     log("=" * 78)
